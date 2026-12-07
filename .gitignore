@@ -1,0 +1,34 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+
+# Runtime output and secrets
+logs/
+config/.env
+
+# LaTeX build artefacts
+*.aux
+*.log
+*.out
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+
+# Excel suggestion list (personal data, local output) and Excel lock files
+job_suggestions*.xlsx
+job_suggestions*.csv
+~$*.xlsx
+
+applications/
+# Personal data: never commit (templates and READMEs stay tracked)
+resources/*
+!resources/README.md
+data/profile.md
+data/applied.json
+data/jobs/
+applications/
+Motivation_Letters/
+Screenshots/
+*.pdf
+.pytest_cache/

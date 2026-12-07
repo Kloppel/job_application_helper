@@ -1,0 +1,51 @@
+[project]
+name = "bewerbungen-bot"
+version = "0.1.0"
+description = "Automated job search and application preparation pipeline"
+readme = "AGENTS.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "google-api-python-client>=2.201.0",
+    "google-auth-oauthlib>=1.5.0",
+    "openpyxl>=3.1.5",
+    "pillow>=12.3.0",
+    "playwright>=1.63.0",
+    "pydantic>=2.14.1",
+    "pypdf>=6.20.0",
+    "trafilatura>=2.3.1",
+]
+
+[project.scripts]
+linkedin-session = "bot.browser.linkedin_session:main"
+linkedin-enrich = "bot.browser.linkedin_enrich:main"
+company-enrich = "bot.browser.company_enrich:main"
+collect-ba = "bot.sources.arbeitsagentur:main"
+gmail-auth = "bot.sources.gmail_alerts:auth_main"
+collect-alerts = "bot.sources.gmail_alerts:main"
+merge-jobs = "bot.sources.merge:main"
+verify-ranking = "bot.ranking:main"
+select-ranking = "bot.ranking:select_main"
+prepare-application = "bot.applications:prepare_main"
+check-letter = "bot.applications:check_main"
+finish-application = "bot.applications:finish_main"
+merge-pdfs = "bot.pdf_merge:main"
+verify-scrape = "bot.verify_jobs:main"
+update-excel = "bot.excel:main"
+verify-excel = "bot.excel:verify_main"
+write-verification-log = "bot.verification_log:main"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+# .venv lives on E:, the uv cache on C: -> hardlinks are impossible
+link-mode = "copy"
+
+[tool.uv.build-backend]
+module-name = "bot"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
