@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Pipeline run report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "overall_status", "stages", "summary"],
+  "properties": {
+    "run_id": { "type": "string" },
+    "overall_status": { "type": "string", "enum": ["passed", "failed", "needs_owner"] },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status", "attempts", "checks", "details", "artifacts"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["login", "scrape", "ranking", "letters", "folders", "excel"]
+          },
+          "status": { "type": "string", "enum": ["passed", "failed", "needs_owner", "skipped"] },
+          "attempts": { "type": "integer" },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["check", "ok", "evidence"],
+              "properties": {
+                "check": { "type": "string" },
+                "ok": { "type": "boolean" },
+                "evidence": { "type": "string" }
+              }
+            }
+          },
+          "details": { "type": "string" },
+          "artifacts": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "summary": { "type": "string" }
+  }
+}

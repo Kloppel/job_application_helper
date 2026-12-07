@@ -1,0 +1,8 @@
+[
+  {"company": "Example Consulting GmbH", "position": "Consultant Data Science (m/w/d)", "date": "2026-01-15",
+   "source_file": "Motivation_Letters/MotLet_Example_Consulting.pdf", "status": "applied"},
+  {"company": "Example Bank AG", "position": "unknown (Workday confirmation)", "date": "2026-02-03",
+   "source_file": "Screenshots/example_bank_confirmation.png", "status": "applied"},
+  {"company": "Example Pharma AG", "position": "Talent network registration", "date": null,
+   "source_file": "Screenshots/example_pharma.png", "status": "talent_network"}
+]

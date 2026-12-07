@@ -1,0 +1,43 @@
+{
+  "stellenangebotsart": "ARBEIT",
+  "stellenangebotsTitel": "Data Scientist Inhouse Consulting (m/w/d)",
+  "quereinstiegGeeignet": false,
+  "arbeitszeitSchichtNachtWochenende": false,
+  "arbeitszeitTeilzeitAbend": false,
+  "arbeitszeitTeilzeitNachmittag": false,
+  "arbeitszeitTeilzeitVormittag": false,
+  "arbeitszeitTeilzeitFlexibel": false,
+  "arbeitszeitVollzeit": true,
+  "eintrittszeitraum": {
+    "von": "2026-10-13"
+  },
+  "verguetungsangabe": "KEINE_ANGABEN",
+  "vertragsdauer": "UNBEFRISTET",
+  "istGeringfuegigeBeschaeftigung": false,
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "plz": "30938",
+        "ort": "Burgwedel",
+        "region": "NIEDERSACHSEN",
+        "land": "DEUTSCHLAND"
+      },
+      "breite": 52.5252924,
+      "laenge": 9.8725161
+    }
+  ],
+  "homeofficemoeglich": false,
+  "chiffrenummer": "J000175109",
+  "veroeffentlichungszeitraum": {
+    "von": "2026-10-12"
+  },
+  "datumErsteVeroeffentlichung": "2026-10-12",
+  "aenderungsdatum": "2026-10-12T12:16:04.132",
+  "hauptberuf": "Informatiker/in",
+  "firma": "Dirk Rossmann GmbH",
+  "arbeitgeberKundennummerHash": "SYeuz6v3bmaCCNrbLSl38kB5vCxoaUnb_EOy-43OdD8=",
+  "referenznummer": "12942-1641983-1-S",
+  "alleBerufe": [
+    "Informatiker/in"
+  ]
+}

@@ -1,0 +1,294 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Ranking of one day's job postings",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "date",
+    "top",
+    "reserve",
+    "excluded",
+    "notes"
+  ],
+  "properties": {
+    "date": {
+      "type": "string"
+    },
+    "top": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rank",
+          "job_id",
+          "score",
+          "company",
+          "title",
+          "letter_language",
+          "language_requirements",
+          "reasoning",
+          "matching_points",
+          "gaps",
+          "is_rnd",
+          "region_group",
+          "slot"
+        ],
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "integer"
+          },
+          "company": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "letter_language": {
+            "type": "string",
+            "enum": [
+              "de",
+              "en"
+            ]
+          },
+          "language_requirements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "language",
+                "level",
+                "required",
+                "evidence"
+              ],
+              "properties": {
+                "language": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "A1",
+                    "A2",
+                    "B1",
+                    "B2",
+                    "C1",
+                    "C2",
+                    "native",
+                    "unspecified"
+                  ]
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "evidence": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "reasoning": {
+            "type": "string"
+          },
+          "matching_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "is_rnd": {
+            "type": "boolean"
+          },
+          "region_group": {
+            "type": "string",
+            "enum": [
+              "DACH",
+              "Benelux",
+              "Nordics",
+              "UK_IE",
+              "other"
+            ]
+          },
+          "slot": {
+            "type": "string",
+            "enum": [
+              "top",
+              "rnd",
+              "region",
+              "reserve"
+            ]
+          }
+        }
+      }
+    },
+    "reserve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rank",
+          "job_id",
+          "score",
+          "company",
+          "title",
+          "letter_language",
+          "language_requirements",
+          "reasoning",
+          "matching_points",
+          "gaps",
+          "is_rnd",
+          "region_group",
+          "slot"
+        ],
+        "properties": {
+          "rank": {
+            "type": "integer"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "integer"
+          },
+          "company": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "letter_language": {
+            "type": "string",
+            "enum": [
+              "de",
+              "en"
+            ]
+          },
+          "language_requirements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "language",
+                "level",
+                "required",
+                "evidence"
+              ],
+              "properties": {
+                "language": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "A1",
+                    "A2",
+                    "B1",
+                    "B2",
+                    "C1",
+                    "C2",
+                    "native",
+                    "unspecified"
+                  ]
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "evidence": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "reasoning": {
+            "type": "string"
+          },
+          "matching_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "is_rnd": {
+            "type": "boolean"
+          },
+          "region_group": {
+            "type": "string",
+            "enum": [
+              "DACH",
+              "Benelux",
+              "Nordics",
+              "UK_IE",
+              "other"
+            ]
+          },
+          "slot": {
+            "type": "string",
+            "enum": [
+              "top",
+              "rnd",
+              "region",
+              "reserve"
+            ]
+          }
+        }
+      }
+    },
+    "excluded": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "reason",
+          "detail"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "language",
+              "degree",
+              "profile_mismatch",
+              "already_applied",
+              "already_suggested",
+              "excluded_company",
+              "closed",
+              "stale"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

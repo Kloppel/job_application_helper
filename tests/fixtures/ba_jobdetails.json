@@ -1,0 +1,46 @@
+{
+  "stellenangebotsart": "ARBEIT",
+  "stellenangebotsTitel": "Data Scientist Inhouse Consulting (m/w/d)",
+  "quereinstiegGeeignet": false,
+  "stellenangebotsBeschreibung": "Unsere Unternehmenszentrale in Burgwedel bei Hannover - Hier arbeiten rund 3.000 Mitarbeitende mit vollem Einsatz daran, die Zukunft von ROSSMANN zu gestalten.\nAls Data Scientist in unserem Bereich erweitern Sie die Fähigkeiten des Inhouse Consultings, datengetrieben zu arbeiten. Dabei erwarten Sie viel Gestaltungsspielraum, kurze Entscheidungswege und die Möglichkeit, neue Themen eigenverantwortlich voranzutreiben.\n\n\nDas bewirken Sie bei uns\n\n- Data Science im Fachbereich: Sie arbeiten direkt in interdisziplinären Teams im Inhouse Consulting an Fragestellungen, die das Unternehmen bewegen. Dabei strukturieren Sie den Weg zur Lösung eigenverantwortlich, im regelmäßigen Austausch mit Sparringspartnern im Fachbereich und der IT.\n- Daten in Mehrwert übersetzen : Sie analysieren große Datenmengen und identifizieren Muster, Zusammenhänge und Potenziale, die als Grundlage für fundierte Geschäftsentscheidungen dienen.\n- Brücke zwischen Fachbereich und IT : Sie fertigen erste POCs für datengetriebene Lösungen im Austausch mit dem Endnutzer selbstständig an. Bei größeren Umsetzungen begleiten Sie die weitere Entwicklung gemeinsam mit internen IT-Teams.\n- Neue Ideen vorantreiben : Sie prüfen neue Anwendungsfälle im Bereich Data Science, validieren deren Nutzen und pilotieren innovative Lösungsansätze.\n- Sparring mit dem Business : Sie arbeiten zusammen mit unseren Projektmanagern, eng mit anderen Fachbereichen und unseren Verkaufsstellen zusammen, übersetzen deren Anforderungen in datengetriebene Lösungen und helfen bei der Implementierung in operative Prozesse.\n- Eigenverantwortlich gestalten : Sie bringen eigene Ideen ein und gestalten die Weiterentwicklung datengetriebener Arbeitsweisen aktiv mit. Sie legen dabei ihre Struktur selbstständig fest und fordern sich Hilfe eigenständig an.\n\n\nDas bringen Sie mit\n\n- Erfahrung : Mehrjährige Berufserfahrung im Bereich Data Science oder einer vergleichbaren datengetriebenen Rolle.\n- Python : Sehr gute Kenntnisse in Python sowie Erfahrung in der Analyse und Aufbereitung komplexer Datenbestände.\n- Kommunikation : Kommunikationsstärke, Stakeholdermanagement und die Fähigkeit, komplexe Sachverhalte einfach zu erklären.\n- Neugier : Eine Hands-on-Mentalität, Neugier auf neue Technologien und die Bereitschaft, Bestehendes kontinuierlich weiterzuentwickeln.\n- Eigenverantwortung : Freude an einem abwechslungsreichen Arbeitsumfeld mit wechselnden Themen und hoher Eigenverantwortung.\n- Pragmatismus : Als Vertreter des Fachbereichs haben Sie nicht nur die Lösungsqualität im Auge, sondern finden auch einen guten Kompromiss mit Blick auf die Entwicklungsdauer und Wartbarkeit.\n- Handel : Erfahrung aus dem Handels- oder Einzelhandelsumfeld ist von Vorteil, aber kein Muss.\n\n\nDas gibt's bei uns obendrauf\n\n- 37,5-Stunden-Woche\n- 30 Tage Urlaub\n- Workation\n- Weihnachts- und Urlaubsgeld\n- Betriebsrente\n- Umfassendes Onboarding\n- Personalrabatt & Einkaufsgutscheine\n- Sportgruppen & Freizeitseminare\n- Firmenfitness mit Epassi (ehemals Hansefit)\n- Zuschuss zum Deutschlandticket\n- Kostenlose Parkplätze\n- Bikeleasing\n- 50% Mobiles Arbeiten\n- Corporate Benefits\n- Betriebsrestaurant\n- ROSSMANN-Ferienwelt\n- Mitarbeiterorientiertes Familienunternehmen\n- ROSSMANN Lernwelt\n- ROSSMANN Einarbeitungstage\n- Firmenappartements",
+  "arbeitszeitSchichtNachtWochenende": false,
+  "arbeitszeitTeilzeitAbend": false,
+  "arbeitszeitTeilzeitNachmittag": false,
+  "arbeitszeitTeilzeitVormittag": false,
+  "arbeitszeitTeilzeitFlexibel": false,
+  "arbeitszeitVollzeit": true,
+  "eintrittszeitraum": {
+    "von": "2026-10-13"
+  },
+  "verguetungsangabe": "KEINE_ANGABEN",
+  "vertragsdauer": "UNBEFRISTET",
+  "istGeringfuegigeBeschaeftigung": false,
+  "istBehinderungGefordert": false,
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "plz": "30938",
+        "ort": "Burgwedel",
+        "region": "NIEDERSACHSEN",
+        "land": "DEUTSCHLAND"
+      },
+      "breite": 52.5252924,
+      "laenge": 9.8725161
+    }
+  ],
+  "homeofficemoeglich": false,
+  "chiffrenummer": "J000175109",
+  "istPrivateArbeitsvermittlung": false,
+  "istArbeitnehmerUeberlassung": false,
+  "veroeffentlichungszeitraum": {
+    "von": "2026-10-12"
+  },
+  "datumErsteVeroeffentlichung": "2026-10-12",
+  "aenderungsdatum": "2026-10-12T12:16:04.132",
+  "istBetreut": false,
+  "hauptberuf": "Informatiker/in",
+  "firma": "Dirk Rossmann GmbH",
+  "allianzpartnerUrl": "www.rossmann.de",
+  "allianzpartnerName": "Dirk Rossmann GmbH",
+  "referenznummer": "12942-1641983-1-S"
+}

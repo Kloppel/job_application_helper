@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Result of one writer agent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["letter_file", "documents", "missing_documents", "recipient_source", "posting_status", "gaps", "notes"],
+  "properties": {
+    "letter_file": { "type": "string" },
+    "documents": {
+      "description": "PDF files in the application folder that follow the letter in the merged PDF, in order",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "missing_documents": {
+      "description": "documents the posting asks for that the owner has to provide (e.g. salary expectation form)",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "recipient_source": { "type": "string" },
+    "posting_status": {
+      "description": "closed if the employer page or portal says the position is filled / no longer available, or the deadline has passed",
+      "type": "string",
+      "enum": ["open", "closed", "unknown"]
+    },
+    "gaps": { "type": "array", "items": { "type": "string" } },
+    "notes": { "type": "string" }
+  }
+}
