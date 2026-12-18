@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# One-time / idempotent setup of the Windows Python environment.
+# Idempotent macOS setup: Python environment, external tools, bot Chrome profile, personal-data templates.
 set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UV="$ROOT/scripts/uv.sh"
-CHROME="/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"
+missing=0
+check() {
+    if eval "$2" >/dev/null 2>&1; then echo "ok       $1"; else echo "MISSING  $1 ($3)"; missing=1; fi
+}
 
-"$UV" python install 3.13
-"$UV" sync --locked
+command -v uv >/dev/null || { echo "uv is missing: brew install uv" >&2; exit 1; }
+uv sync --locked
 
-if [[ ! -f "$CHROME" && ! -f "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe" ]]; then
-    echo "WARNING: Google Chrome not found; adjust chrome_exe in config/settings.toml" >&2
-fi
+{ read -r chrome_exe; read -r profile_dir; } < <(uv run python -c 'import pathlib; import bot.common._config as c; s = c.Settings.configure_from_toml(path=pathlib.Path("config/settings.toml")).chrome; print(s.exe); print(s.profile_dir)')
+check "Google Chrome" "test -x \"$chrome_exe\"" "install Chrome or fix [chrome] exe in config/settings.toml"
+check "latexmk" "command -v latexmk" "brew install --cask mactex-no-gui / apt install latexmk texlive-lang-german texlive-fonts-recommended"
+check "jq" "command -v jq" "brew install jq / apt install jq"
+check "babel-german + lmodern" "PATH=/Library/TeX/texbin:\$PATH kpsewhich ngerman.ldf lmodern.sty" "sudo tlmgr install babel-german lm"
+check "claude" "command -v claude" "install Claude Code and log in"
 
-"$UV" run python -c "import sys, playwright; print('python', sys.version.split()[0], '- playwright OK')"
+mkdir -p "$profile_dir"
+echo "ok       bot Chrome profile dir: $profile_dir"
 
-# Letters (Stage 4) are compiled with TeX Live in WSL.
-for tool in latexmk pdflatex pdftotext; do
-    command -v "$tool" > /dev/null || echo "WARNING: $tool missing; run: sudo apt install texlive-latex-recommended" \
-        "texlive-lang-german texlive-fonts-recommended latexmk poppler-utils" >&2
-done
-kpsewhich ngerman.ldf lmodern.sty > /dev/null || echo "WARNING: babel-german or lmodern missing (see above)" >&2
+[[ -f data/profile.md ]] || { cp data/profile.example.md data/profile.md; echo "created  data/profile.md (fill it in)"; }
+[[ -f data/applied.json ]] || { cp data/applied.example.json data/applied.json; echo "created  data/applied.json (replace the examples)"; }
+
+exit $missing

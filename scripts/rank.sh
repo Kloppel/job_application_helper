@@ -1,35 +1,51 @@
 #!/usr/bin/env bash
-# Stage 3: start the ranking agent (Codex, read-only) for one day, then check its output.
-#
-#   scripts/rank.sh <YYYY-MM-DD> [log file]
-#
-# Writes data/jobs/<D>/ranking.json (schema: orchestrator/ranking.schema.json; the agent's raw answer is kept as
-# ranking.agent.json) and prints the select-ranking / verify-ranking JSON.
-# Exit code: 0 ranking valid, 1 verification failed, 3 Codex failed.
+# Stage 3: ranking agent (read-only Claude) -> ranking.agent.json, then the selection rule -> ranking.json.
+#   rank.sh D [--days N]
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$ROOT/scripts/codex.sh"
-DAY="${1:?usage: rank.sh <YYYY-MM-DD> [log file]}"
-LOG="${2:-/dev/stderr}"
-OUT="data/jobs/$DAY/ranking.json"
+date="$1"
+shift
+days=1
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --days) days="$2"; shift 2 ;;
+        *) echo "unknown argument: $1" >&2; exit 1 ;;
+    esac
+done
 
-cd "$ROOT"
-[[ -f "data/jobs/$DAY/raw_jobs.json" ]] || { echo "data/jobs/$DAY/raw_jobs.json not found" >&2; exit 3; }
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+source scripts/claude.sh
 
-{
-    cat orchestrator/ranking_prompt.md
-    printf '\n# This run\n\n- Date D: %s\n' "$DAY"
-} | codex_exec "$LOG" \
-    --cd "$ROOT" \
-    `# The ranking agent only reads files.` \
-    --sandbox read-only \
-    --output-schema orchestrator/ranking.schema.json \
-    -o "$OUT.tmp" \
-    - || { echo "codex exec failed (log: $LOG)" >&2; exit 3; }
+jobs_dir="data/jobs/$date"
+if [[ ! -f "$jobs_dir/raw_jobs.json" ]]; then
+    echo "missing $jobs_dir/raw_jobs.json" >&2
+    exit 1
+fi
 
-# Keep the agent's own answer; select-ranking re-applies the selection rule (top_n, R&D minimum, region groups) to
-# its top + reserve, drops jobs already known to be closed/stale, and prints the verify-ranking JSON.
-cp "$OUT.tmp" "data/jobs/$DAY/ranking.agent.json"
-mv "$OUT.tmp" "$OUT"
-scripts/uv.sh run select-ranking --date "$DAY" --drop-unavailable
+# The schema is derived from the model, so it can't drift from what select-ranking reads.
+schema="$(uv run python -c 'import json; import bot.model._ranking as r; print(json.dumps(r.AgentRanking.model_json_schema()))')"
+envelope="$(mktemp)"
+trap 'rm -f "$envelope"' EXIT
+
+# The prompt goes over stdin: --tools takes a variable number of values.
+sed -e "s/{{DATE}}/$date/g" -e "s/{{DAYS}}/$days/g" orchestrator/ranking_prompt.md \
+    | claude_run --output-format json --json-schema "$schema" \
+        --tools Read Grep Glob --allowedTools Read Grep Glob > "$envelope"
+
+uv run python - "$envelope" "$jobs_dir/ranking.agent.json" <<'EOF'
+import json
+import pathlib
+import sys
+
+import bot.model._ranking as r
+
+envelope = json.loads(pathlib.Path(sys.argv[1]).read_text())
+if envelope.get("is_error") or envelope.get("structured_output") is None:
+    sys.exit(f"ranking agent failed: {envelope.get('subtype')} {str(envelope.get('result'))[:500]}")
+answer = r.AgentRanking.model_validate(envelope["structured_output"])
+pathlib.Path(sys.argv[2]).write_text(answer.model_dump_json(indent=2))
+sys.stderr.write(f"ranking agent: {len(answer.top)} top, {len(answer.reserve)} reserve, {len(answer.excluded)} excluded\n")
+EOF
+
+uv run select-ranking --date "$date" --drop-unavailable

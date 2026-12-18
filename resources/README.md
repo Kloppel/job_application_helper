@@ -1,13 +1,13 @@
 # resources/
 
-Put your application documents here as PDF. Everything in this folder except this README is git-ignored.
+Put your application documents here as PDF. Nothing in this folder is committed (see `.gitignore`).
 
-| File (default names, change them in `config/settings.toml` → `[application] default_documents`) | Used for |
-|---|---|
-| `CV.pdf` | every application (must come first and its name must start with `CV`) |
-| `Degree_Certificate.pdf` | every application |
-| `Reference_Letter.pdf` | every application |
-| `Publication_List.pdf` (optional) | research roles, if `data/profile.md` ("Documents") says so |
-| any other PDF | only when `data/profile.md` ("Documents") or the posting calls for it |
+- The files named in `config/settings.toml` → `[application] default_documents` are copied into every application
+  folder in that order, after the letter. The CV comes first. Default: `CV.pdf`, `Degree_Certificate.pdf`,
+  `Reference_Letter.pdf`; change the list to your own file names.
+- Further documents (e.g. `Publication_List.pdf`, a language certificate) are attached only when `data/profile.md`,
+  section "Documents", says they fit a role.
+- A document that must never be attached automatically (e.g. a reference addressed to one employer) goes into
+  `[application] never_attach` (file-name prefix).
 
-The pipeline only reads these files and copies them into `applications/<date>/<Company>_<Position>/`.
+The pipeline never modifies, moves or deletes anything here.

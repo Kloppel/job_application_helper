@@ -1,243 +1,733 @@
-import json
-from datetime import date, datetime, timezone
+"""Docu"""
+
+import datetime
+import pathlib
+import typing
 
 import pytest
 
-import bot.config
-import bot.applications as applications_mod
-import bot.ranking as ranking_mod
-from bot.models import Job, save_jobs
-from bot.ranking import LanguageRequirement, applied_match, language_violation
+from bot.common import _config, _paths, _vocabulary
+from bot.core import _ranking as ranking_core
+from bot.model import _applied, _job, _ranking, _report
 
-OWNER = {"German": "C2", "English": "C2", "Swedish": "A2"}
-NOW = datetime(2026, 10, 12, 11, 0, tzinfo=timezone.utc)
+RUN_DATE: datetime.date = datetime.date(2026, 12, 7)
 
 
-def req(language, level, required=True):
-    return LanguageRequirement(language=language, level=level, required=required, evidence="…")
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_search() -> _config.SearchConfig:
+    """Docu"""
+    out: _config.SearchConfig = _config.SearchConfig.model_validate(
+        {
+            "region": {
+                "countries": ["DE", "SE"],
+                "default_country": "DE",
+                "groups": {"DACH": ["DE"], "Nordics": ["SE"]},
+            },
+            "arbeitsagentur": {
+                "queries": ["Data Scientist"],
+                "page_size": 100,
+                "max_pages": 5,
+                "max_details_per_run": 300,
+                "request_delay_s": 0.5,
+            },
+            "linkedin_alerts": {
+                "sender": "jobalerts-noreply@linkedin.com",
+                "lookback_hours": 26,
+            },
+            "enrich": {"max_jobs": 15, "max_jobs_multi_day": 30},
+            "company_enrich": {
+                "min_description": 200,
+                "title_match": 0.5,
+                "delay_s": {"min_s": 3.0, "max_s": 8.0},
+                "linkedin_fallback": True,
+                "job_boards": [],
+            },
+            "languages": {
+                "owner": {"de": "C2", "en": "C2", "sv": "A2"},
+                "learnable_level": "B1",
+                "unlevelled_required": "C1",
+            },
+            "ranking": {
+                "top_n": 2,
+                "min_score": 60,
+                "min_rnd": 1,
+                "reserve_n": 1,
+                "max_posting_age_days": 14,
+                "max_replacements": 3,
+            },
+            "filters": {"exclude_companies": []},
+        }
+    )
+    return out
 
 
-@pytest.mark.parametrize("requirement, excluded", [
-    (req("Dutch", "C1"), True),                 # fluent Dutch required
-    (req("Dutch", "unspecified"), True),        # must-have without level counts as C1
-    (req("Swedish", "B1"), False),              # learnable up to B1
-    (req("Swedish", "B2"), True),
-    (req("Danish", "A2"), False),               # basic knowledge of a new language is fine
-    (req("French", "C1", required=False), False),  # nice to have never excludes
-    (req("German", "native"), False),
-    (req("Deutsch", "C2"), False),              # German name of an owner language
-    (req("english", "C1"), False),
-])
-def test_language_rule(requirement, excluded):
-    assert (language_violation(requirement, OWNER, "B1") is not None) == excluded
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_scored(
+    *, job_id: str, score: int, is_rnd: bool = False, region_group: str = "DACH"
+) -> _ranking.ScoredJob:
+    """Docu"""
+    out: _ranking.ScoredJob = _ranking.ScoredJob(
+        job_id=job_id,
+        score=score,
+        is_rnd=is_rnd,
+        region_group=region_group,
+        letter_language=_vocabulary.LetterLanguage.en,
+        language_requirements=[],
+        reasoning="Fits the profile.",
+        matching_points=["Python"],
+        gaps=[],
+    )
+    return out
 
 
-APPLIED = [
-    {"company": "Acme Consulting", "position": "Consultant (Frankfurt)", "status": "applied"},
-    {"company": "Accenture", "position": "unknown (Workday confirmation)", "status": "applied"},
-    {"company": "Bayer AG", "position": "Talent network registration", "status": "talent_network"},
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_rules(
+    *,
+    jobs: list[_job.Job],
+    applied: list[_applied.AppliedEntry] | None = None,
+    earlier_suggestions: dict[str, datetime.date] | None = None,
+) -> ranking_core.RankingRules:
+    """Docu"""
+    out: ranking_core.RankingRules = ranking_core.RankingRules(
+        search=_build_search(),
+        date=RUN_DATE,
+        jobs={job.job_id: job for job in jobs},
+        applied=applied or [],
+        earlier_suggestions=earlier_suggestions or {},
+        earlier_jobs=[],
+    )
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _describe(*, ranked_jobs: list[_ranking.RankedJob]) -> list[str]:
+    """Docu"""
+    out: list[str] = [f"{x.job_id} {x.rank} {x.slot}" for x in ranked_jobs]
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class SelectionCase(typing.NamedTuple):
+    """Docu"""
+
+    candidates: list[_ranking.ScoredJob]
+    expected: list[str]
+
+
+selection_cases: list[SelectionCase] = [
+    SelectionCase(
+        candidates=[
+            _build_scored(job_id="li:a", score=90),
+            _build_scored(job_id="li:b", score=80),
+            _build_scored(job_id="li:c", score=70, is_rnd=True),
+            _build_scored(job_id="li:d", score=60, region_group="Nordics"),
+            _build_scored(job_id="li:e", score=50, is_rnd=True),
+        ],
+        expected=["li:a 1 top", "li:b 2 top", "li:c 3 rnd", "li:d 4 region"],
+    ),
+    SelectionCase(
+        candidates=[
+            _build_scored(job_id="li:a", score=90, is_rnd=True),
+            _build_scored(job_id="li:b", score=80, region_group="Nordics"),
+            _build_scored(job_id="li:c", score=70, is_rnd=True),
+        ],
+        expected=["li:a 1 top", "li:b 2 top"],
+    ),
 ]
 
 
-def test_applied_match():
-    assert applied_match("Acme Consulting GmbH", "Consultant (m/w/d) Frankfurt", APPLIED)
-    assert applied_match("Accenture GmbH", "Data Scientist", APPLIED)  # unknown role at same company
-    assert not applied_match("Acme-Tech GmbH", "Senior Software Architect Kubernetes", APPLIED)
-    assert not applied_match("Bayer AG", "Data Scientist", APPLIED)  # talent network is not an application
-    assert not applied_match("Other GmbH", "Consultant", APPLIED)
+@pytest.mark.parametrize("case", selection_cases)
+def test_selection_rule_adds_rnd_and_missing_region_only_when_top_lacks_them(case: SelectionCase) -> None:
+    """Docu"""
+    rules: ranking_core.RankingRules = _build_rules(jobs=[])
+
+    selected: list[_ranking.RankedJob] = rules.apply_selection_rule(candidates=case.candidates)
+    assert _describe(ranked_jobs=selected) == case.expected
 
 
-def entry(rank, job_id, **kw):
-    base = {"rank": rank, "job_id": job_id, "score": 90 - rank, "company": "Acme GmbH", "title": f"Job {job_id}",
-            "letter_language": "en", "language_requirements": [], "reasoning": "Fits.",
-            "matching_points": ["PyTorch"], "gaps": []}
-    return {**base, **kw}
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_drop_unavailable_excludes_closed_stale_and_suggested_and_promotes_reserve(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:closed", country="DE", is_closed=True),
+        job_factory(job_id="li:stale", listed_at="2026-11-22", country="DE"),
+        job_factory(job_id="li:fresh", listed_at="2026-11-23", country="DE"),
+        job_factory(job_id="li:suggested", country="DE"),
+        job_factory(job_id="li:reserve", country="DE"),
+    ]
+    assert (RUN_DATE - datetime.date(2026, 11, 22)).days == 15
+    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
+        top=[
+            _build_scored(job_id="li:closed", score=95),
+            _build_scored(job_id="li:stale", score=90),
+            _build_scored(job_id="li:fresh", score=85),
+            _build_scored(job_id="li:suggested", score=80),
+        ],
+        reserve=[_build_scored(job_id="li:reserve", score=65)],
+        excluded=[],
+    )
+    rules: ranking_core.RankingRules = _build_rules(
+        jobs=jobs, earlier_suggestions={"li:suggested": datetime.date(2026, 12, 5)}
+    )
+
+    ranking: _ranking.Ranking = rules.build_ranking(
+        agent_ranking=agent_ranking, kept=[], with_availability=True
+    )
+    assert _describe(ranked_jobs=ranking.selected) == ["li:fresh 1 top", "li:reserve 2 top"]
+    assert [f"{x.job_id} {x.reason}: {x.evidence}" for x in ranking.excluded] == [
+        "li:closed closed: posting is closed",
+        "li:stale stale: listed_at 2026-11-22",
+        "li:suggested already_suggested: in the selection of 2026-12-05",
+    ]
 
 
-@pytest.fixture
-def day(tmp_path, monkeypatch):
-    monkeypatch.setattr(bot.config, "JOBS_DIR", tmp_path)
-    monkeypatch.setattr(ranking_mod, "JOBS_DIR", tmp_path)
-    monkeypatch.setattr(ranking_mod, "APPLIED_FILE", tmp_path / "applied.json")
-    (tmp_path / "applied.json").write_text(json.dumps(APPLIED))
-    folder = tmp_path / "2026-10-12"
-    save_jobs(folder / "raw_jobs.json", [
-        Job(job_id=f"li:{i}", source="linkedin_alert", url="https://x", title=f"Job li:{i}", company="Acme GmbH",
-            description="text", language="en", scraped_at=NOW) for i in (1, 2)])
-    return folder
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_select_without_availability_keeps_closed_job(
+    job_factory: typing.Callable[..., _job.Job], ranked_job_factory: typing.Callable[..., _ranking.RankedJob]
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [job_factory(job_id="li:closed", country="DE", is_closed=True)]
+    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
+        top=[_build_scored(job_id="li:closed", score=95)], reserve=[], excluded=[]
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+
+    ranking: _ranking.Ranking = rules.build_ranking(
+        agent_ranking=agent_ranking, kept=[], with_availability=False
+    )
+    assert _describe(ranked_jobs=ranking.selected) == ["li:closed 1 top"]
 
 
-def write(folder, top, excluded=()):
-    (folder / "ranking.json").write_text(json.dumps(
-        {"date": "2026-10-12", "top": top, "excluded": list(excluded), "notes": ""}))
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_dropping_ranking(
+    *, ranked_job_factory: typing.Callable[..., _ranking.RankedJob]
+) -> _ranking.Ranking:
+    """Docu"""
+    out: _ranking.Ranking = _ranking.Ranking(
+        date=RUN_DATE,
+        selected=[
+            ranked_job_factory(job_id="li:a", score=90, rank=1, slot="top"),
+            ranked_job_factory(job_id="li:b", score=80, rank=2, slot="top"),
+            ranked_job_factory(job_id="li:c", score=65, is_rnd=True, rank=3, slot="rnd"),
+        ],
+        reserve=[_build_scored(job_id="li:e", score=70), _build_scored(job_id="li:f", score=61, is_rnd=True)],
+        excluded=[],
+        warnings=[],
+    )
+    return out
 
 
-def test_verify_ok(day):
-    write(day, [entry(1, "li:1"), entry(2, "li:2")])
-    result = ranking_mod.verify("2026-10-12")
-    assert result["ok"], result
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_drop_rnd_job_promotes_best_rnd_reserve_into_the_freed_rank(
+    ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
+) -> None:
+    """Docu"""
+    rules: ranking_core.RankingRules = _build_rules(jobs=[])
+
+    ranking: _ranking.Ranking = rules.apply_drop(
+        ranking=_build_dropping_ranking(ranked_job_factory=ranked_job_factory),
+        job_id="li:c",
+        reason=_vocabulary.ExclusionReason.letter_failed,
+    )
+    assert _describe(ranked_jobs=ranking.selected) == ["li:a 1 top", "li:b 2 top", "li:f 3 rnd"]
+    assert [x.job_id for x in ranking.reserve] == ["li:e"]
+    assert [f"{x.job_id} {x.reason}" for x in ranking.excluded] == ["li:c letter_failed"]
 
 
-def test_verify_errors(day):
-    write(day, [entry(1, "li:1", language_requirements=[req("Dutch", "C1").model_dump()]),
-                entry(3, "li:99")])
-    errors = " ".join(ranking_mod.verify("2026-10-12")["errors"])
-    assert "language rule" in errors
-    assert "not in raw_jobs.json" in errors
-    assert "ranks are not 1..N" in errors
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_drop_top_job_promotes_best_reserve_into_the_freed_rank(
+    ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
+) -> None:
+    """Docu"""
+    rules: ranking_core.RankingRules = _build_rules(jobs=[])
+
+    ranking: _ranking.Ranking = rules.apply_drop(
+        ranking=_build_dropping_ranking(ranked_job_factory=ranked_job_factory),
+        job_id="li:a",
+        reason=_vocabulary.ExclusionReason.closed,
+    )
+    assert _describe(ranked_jobs=ranking.selected) == ["li:e 1 top", "li:b 2 top", "li:c 3 rnd"]
 
 
-def test_verify_rejects_other_letter_language(day):
-    write(day, [entry(1, "li:1", letter_language="nl")])
-    result = ranking_mod.verify("2026-10-12")
-    assert not result["ok"] and "schema" in result["errors"][0]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_drop_moves_application_folder_to_withdrawn(
+    tmp_path: pathlib.Path, job_factory: typing.Callable[..., _job.Job]
+) -> None:
+    """Docu"""
+    paths: _paths.Paths = _paths.Paths(root=tmp_path, date=RUN_DATE)
+    folder: pathlib.Path = tmp_path / "applications" / "2026-12-07" / "Acme_Data_Scientist"
+    folder.mkdir(parents=True)
+    (folder / "job_posting.json").write_text("{}")
+
+    ranking_core.move_application_folder(paths=paths, job=job_factory(job_id="li:a", country="DE"))
+    assert not folder.exists()
+    assert (
+        tmp_path / "applications" / "2026-12-07" / "_withdrawn" / "Acme_Data_Scientist" / "job_posting.json"
+    ).exists()
 
 
-# --- selection rule, reserve, replacements --------------------------------------------
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class LanguageCase(typing.NamedTuple):
+    """Docu"""
 
-COUNTRIES = {1: "Germany", 2: "Germany", 3: "Netherlands", 4: "Sweden", 5: "Germany", 6: "Ireland", 7: "Germany"}
-
-
-@pytest.fixture
-def pool_day(tmp_path, monkeypatch):
-    """7 jobs; top_n 2, min_rnd 1, groups DACH/Benelux/Nordics/UK_IE."""
-    monkeypatch.setattr(bot.config, "JOBS_DIR", tmp_path)
-    monkeypatch.setattr(ranking_mod, "JOBS_DIR", tmp_path)
-    monkeypatch.setattr(ranking_mod, "APPLIED_FILE", tmp_path / "applied.json")
-    monkeypatch.setattr(ranking_mod, "load_search", lambda: {
-        "ranking": {"top_n": 2, "min_rnd": 1, "max_posting_age_days": 14},
-        "region": {"groups": {"DACH": ["Germany"], "Benelux": ["Netherlands"], "Nordics": ["Sweden"],
-                              "UK_IE": ["Ireland"]}}})
-    monkeypatch.setattr(applications_mod, "APPLICATIONS_DIR", tmp_path / "applications")
-    (tmp_path / "applied.json").write_text("[]")
-    folder = tmp_path / "2026-10-12"
-    save_jobs(folder / "raw_jobs.json", [
-        Job(job_id=f"li:{i}", source="linkedin_alert", url="https://x", title=f"Job li:{i}", company="Acme GmbH",
-            country=c, description="text", language="en", scraped_at=NOW) for i, c in COUNTRIES.items()])
-    return folder
+    language: str
+    level: _vocabulary.CefrLevel | None
+    is_required: bool
+    expected: bool
 
 
-def pool_entry(rank, i, score, is_rnd=False, slot="top"):
-    return entry(rank, f"li:{i}", score=score, is_rnd=is_rnd, region_group="other", slot=slot)
+language_cases: list[LanguageCase] = [
+    LanguageCase(language="sv", level=_vocabulary.CefrLevel.B1, is_required=True, expected=False),
+    LanguageCase(language="sv", level=_vocabulary.CefrLevel.B2, is_required=True, expected=True),
+    LanguageCase(language="sv", level=None, is_required=True, expected=True),
+    LanguageCase(language="de", level=None, is_required=True, expected=False),
+    LanguageCase(language="fr", level=_vocabulary.CefrLevel.B1, is_required=True, expected=False),
+    LanguageCase(language="fr", level=_vocabulary.CefrLevel.C2, is_required=False, expected=False),
+]
 
 
-def write_pool(folder, top, reserve):
-    (folder / "ranking.json").write_text(json.dumps(
-        {"date": "2026-10-12", "top": top, "reserve": reserve, "excluded": [], "notes": ""}))
+@pytest.mark.parametrize("case", language_cases)
+def test_language_rule_allows_up_to_max_of_owner_level_and_b1(case: LanguageCase) -> None:
+    """Docu"""
+    requirement: _ranking.LanguageRequirement = _ranking.LanguageRequirement(
+        language=case.language, level=case.level, is_required=case.is_required, evidence="quote"
+    )
+
+    violation: _ranking.LanguageRequirement | None = ranking_core.search_language_violation(
+        requirements=[requirement], languages=_build_search().languages
+    )
+    assert (violation is not None) == case.expected
 
 
-def test_select_adds_rnd_and_region_slots(pool_day):
-    # scores: 1 (DE) 90, 2 (DE) 85, 5 (DE, R&D) 80, 3 (NL) 70, 4 (SE) 60, 7 (DE, R&D) 50, 6 (IE) 40
-    write_pool(pool_day, [pool_entry(1, 1, 90), pool_entry(2, 2, 85)],
-               [pool_entry(3, 5, 80, is_rnd=True), pool_entry(4, 3, 70), pool_entry(5, 4, 60),
-                pool_entry(6, 7, 50, is_rnd=True), pool_entry(7, 6, 40)])
-    result = ranking_mod.select_ranking("2026-10-12", [], drop_unavailable=False, keep_ranks=False)
-    assert result["ok"], result
-    top = [(e["job_id"], e["slot"]) for e in result["top"]]
-    assert top == [("li:1", "top"), ("li:2", "top"), ("li:5", "rnd"), ("li:3", "region"), ("li:4", "region"),
-                   ("li:6", "region")]
-    assert [e["rank"] for e in result["top"]] == [1, 2, 3, 4, 5, 6]
-    ranking = ranking_mod.load_ranking(pool_day / "ranking.json")
-    assert [e.job_id for e in ranking.reserve] == ["li:7"]
-    assert ranking.top[3].region_group == "Benelux"  # from the job's country, not the agent's "other"
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class AppliedCase(typing.NamedTuple):
+    """Docu"""
+
+    entry_company: str
+    entry_position: str
+    entry_status: _vocabulary.AppliedStatus
+    job_company: str
+    job_title: str
+    expected: bool
 
 
-def test_verify_rejects_wrong_selection_and_stale_jobs(pool_day):
-    write_pool(pool_day, [pool_entry(1, 1, 90), pool_entry(2, 2, 85)],
-               [pool_entry(3, 3, 70, slot="reserve")])
-    errors = " ".join(ranking_mod.verify("2026-10-12")["errors"])
-    assert "selection rule" in errors  # li:3 (Benelux) belongs in the list
-    jobs = ranking_mod.load_jobs(pool_day / "raw_jobs.json")
-    jobs[0].listed_at = date(2026, 9, 1)
-    jobs[1].closed = True
-    save_jobs(pool_day / "raw_jobs.json", jobs)
-    errors = " ".join(ranking_mod.verify("2026-10-12")["errors"])
-    assert "li:1): stale" in errors and "li:2): closed" in errors
+applied_cases: list[AppliedCase] = [
+    AppliedCase(
+        entry_company="Acme GmbH",
+        entry_position="Data Scientist (m/w/d)",
+        entry_status=_vocabulary.AppliedStatus.applied,
+        job_company="Acme",
+        job_title="Data Scientist",
+        expected=True,
+    ),
+    AppliedCase(
+        entry_company="Acme",
+        entry_position="unknown (Screenshots/acme.png)",
+        entry_status=_vocabulary.AppliedStatus.applied,
+        job_company="Acme GmbH",
+        job_title="Chemist",
+        expected=True,
+    ),
+    AppliedCase(
+        entry_company="Acme",
+        entry_position="Chemist",
+        entry_status=_vocabulary.AppliedStatus.applied,
+        job_company="Acme",
+        job_title="Data Scientist",
+        expected=False,
+    ),
+    AppliedCase(
+        entry_company="Other AG",
+        entry_position="Data Scientist",
+        entry_status=_vocabulary.AppliedStatus.applied,
+        job_company="Acme",
+        job_title="Data Scientist",
+        expected=False,
+    ),
+    AppliedCase(
+        entry_company="Acme",
+        entry_position="Data Scientist",
+        entry_status=_vocabulary.AppliedStatus.unclear,
+        job_company="Acme",
+        job_title="Data Scientist",
+        expected=True,
+    ),
+    AppliedCase(
+        entry_company="Acme",
+        entry_position="Talent network registration",
+        entry_status=_vocabulary.AppliedStatus.talent_network,
+        job_company="Acme",
+        job_title="Data Scientist",
+        expected=False,
+    ),
+    AppliedCase(
+        entry_company="Acme",
+        entry_position="unknown (Screenshots/acme.png)",
+        entry_status=_vocabulary.AppliedStatus.talent_network,
+        job_company="Acme",
+        job_title="Data Scientist",
+        expected=False,
+    ),
+]
 
 
-def test_drop_unavailable_promotes_reserve(pool_day):
-    write_pool(pool_day, [pool_entry(1, 1, 90), pool_entry(2, 2, 85), pool_entry(3, 3, 70, slot="region")],
-               [pool_entry(4, 5, 60), pool_entry(5, 7, 50, is_rnd=True)])
-    jobs = ranking_mod.load_jobs(pool_day / "raw_jobs.json")
-    jobs[1].closed = True  # li:2
-    save_jobs(pool_day / "raw_jobs.json", jobs)
-    result = ranking_mod.select_ranking("2026-10-12", [], drop_unavailable=True, keep_ranks=False)
-    assert result["removed"] == ["li:2"]
-    # top 2 by score: li:1, li:3 (NL); li:7 fills the R&D slot; li:5 stays in reserve
-    assert [(e["job_id"], e["slot"]) for e in result["top"]] == [("li:1", "top"), ("li:3", "top"), ("li:7", "rnd")]
-    ranking = ranking_mod.load_ranking(pool_day / "ranking.json")
-    assert ranking.excluded[0].reason == "closed"
-    assert (pool_day / "ranking.prev.json").exists()
+@pytest.mark.parametrize("case", applied_cases)
+def test_applied_matches_same_company_and_similar_role_of_an_application(
+    case: AppliedCase, job_factory: typing.Callable[..., _job.Job]
+) -> None:
+    """Docu"""
+    entry: _applied.AppliedEntry = _applied.AppliedEntry(
+        company=case.entry_company, position=case.entry_position, status=case.entry_status
+    )
+    job: _job.Job = job_factory(job_id="li:a", company=case.job_company, title=case.job_title, country="DE")
+    rules: ranking_core.RankingRules = _build_rules(jobs=[job], applied=[entry])
+
+    assert (rules.search_applied(job=job) is not None) == case.expected
 
 
-def test_drop_keeps_ranks_and_withdraws_folder(pool_day, tmp_path):
-    from bot.applications import folder_name
-    write_pool(pool_day, [pool_entry(1, 1, 90), pool_entry(2, 2, 85), pool_entry(3, 3, 70, slot="region")],
-               [pool_entry(4, 5, 75)])
-    app = tmp_path / "applications" / "2026-10-12" / folder_name("Acme GmbH", "Job li:1")
-    app.mkdir(parents=True)
-    result = ranking_mod.select_ranking("2026-10-12", [("li:1", "closed", "filled")], False, keep_ranks=True)
-    # li:5 (reserve, 75) takes the freed rank 1; li:2 and li:3 keep their ranks (letters already written)
-    assert [(e["rank"], e["job_id"], e["slot"]) for e in result["top"]] == [
-        (1, "li:5", "top"), (2, "li:2", "top"), (3, "li:3", "region")]
-    assert result["added"] == [{"rank": 1, "job_id": "li:5", "slot": "top"}]
-    assert not app.exists() and (app.parent / "_withdrawn" / app.name).is_dir()
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_verify_flags_closed_job_and_missing_rnd(
+    job_factory: typing.Callable[..., _job.Job], ranked_job_factory: typing.Callable[..., _ranking.RankedJob]
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:a", country="DE", is_closed=True),
+        job_factory(job_id="li:b", country="DE"),
+        job_factory(job_id="li:f", country="DE"),
+    ]
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+    ranking: _ranking.Ranking = _ranking.Ranking(
+        date=RUN_DATE,
+        selected=[
+            ranked_job_factory(job_id="li:a", score=90, rank=1, slot="top"),
+            ranked_job_factory(job_id="li:b", score=80, rank=2, slot="top"),
+        ],
+        reserve=[_build_scored(job_id="li:f", score=61, is_rnd=True)],
+        excluded=[],
+        warnings=[],
+    )
+
+    report: _report.CheckReport = rules.verify(ranking=ranking)
+    assert report.errors == [
+        "only 0 R&D roles, but the reserve has R&D roles",
+        "rank 1 (li:a): closed (posting is closed)",
+    ]
 
 
-def test_drop_letter_failed_promotes_reserve(pool_day):
-    write_pool(pool_day, [pool_entry(1, 1, 90), pool_entry(2, 2, 85)], [pool_entry(3, 3, 75)])
-    result = ranking_mod.select_ranking("2026-10-12", [("li:2", "letter_failed", "wrong recipient")], False,
-                                        keep_ranks=True)
-    assert [(e["rank"], e["job_id"]) for e in result["top"]] == [(1, "li:1"), (2, "li:3")]
-    excluded = ranking_mod.load_ranking(pool_day / "ranking.json").excluded
-    assert [(x.job_id, x.reason) for x in excluded] == [("li:2", "letter_failed")]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class MinScoreCase(typing.NamedTuple):
+    """Docu"""
+
+    score: int
+    expected: list[str]
 
 
-def test_drop_unavailable_also_drops_already_applied(pool_day, tmp_path):
-    (tmp_path / "applied.json").write_text(json.dumps(
-        [{"company": "Acme", "position": "unknown (Workday confirmation)", "status": "applied"}]))
-    write_pool(pool_day, [pool_entry(1, 1, 90)], [])
-    result = ranking_mod.select_ranking("2026-10-12", [], drop_unavailable=True, keep_ranks=False)
-    assert result["removed"] == ["li:1"] and result["top"] == []
-    assert ranking_mod.load_ranking(pool_day / "ranking.json").excluded[0].reason == "already_applied"
+min_score_cases: list[MinScoreCase] = [
+    MinScoreCase(score=59, expected=["li:a 1 top"]),
+    MinScoreCase(score=60, expected=["li:a 1 top", "li:b 2 top"]),
+    MinScoreCase(score=61, expected=["li:a 1 top", "li:b 2 top"]),
+]
 
 
-def test_drop_unavailable_also_drops_earlier_suggestions(pool_day, tmp_path):
-    # owner decision 2026-10-15: a job in an earlier day's ranking was applied to or isn't wanted
-    earlier = tmp_path / "2026-10-11"
-    earlier.mkdir()
-    (earlier / "ranking.json").write_text(json.dumps(
-        {"date": "2026-10-11", "top": [entry(1, "li:2", company="Other Corp", title="Something else")],
-         "excluded": [], "notes": ""}))
-    write_pool(pool_day, [pool_entry(1, 1, 90), pool_entry(2, 2, 85)], [pool_entry(3, 5, 80)])
-    assert "already suggested" in " ".join(ranking_mod.verify("2026-10-12")["errors"])
-    result = ranking_mod.select_ranking("2026-10-12", [], drop_unavailable=True, keep_ranks=False)
-    assert result["ok"], result
-    assert result["removed"] == ["li:2"]
-    assert [e["job_id"] for e in result["top"]] == ["li:1", "li:5"]
-    excluded = ranking_mod.load_ranking(pool_day / "ranking.json").excluded[0]
-    assert excluded.reason == "already_suggested" and "2026-10-11" in excluded.detail
+@pytest.mark.parametrize("case", min_score_cases)
+def test_selection_rule_takes_only_jobs_at_or_above_min_score(case: MinScoreCase) -> None:
+    """Docu"""
+    candidates: list[_ranking.ScoredJob] = [
+        _build_scored(job_id="li:a", score=90, is_rnd=True),
+        _build_scored(job_id="li:b", score=case.score, region_group="Nordics"),
+    ]
+    rules: ranking_core.RankingRules = _build_rules(jobs=[])
+    assert rules.search.ranking.min_score == 60
+
+    selected: list[_ranking.RankedJob] = rules.apply_selection_rule(candidates=candidates)
+    assert _describe(ranked_jobs=selected) == case.expected
 
 
-def test_minimum_fit_overrides_headcount_rnd_and_regions(pool_day, monkeypatch):
-    search = ranking_mod.load_search()
-    search["ranking"]["min_score"] = 60
-    monkeypatch.setattr(ranking_mod, "load_search", lambda: search)
-    write_pool(pool_day, [pool_entry(1, 1, 90), pool_entry(2, 2, 59)],
-               [pool_entry(3, 5, 58, is_rnd=True), pool_entry(4, 3, 57), pool_entry(5, 4, 60)])
-    errors = " ".join(ranking_mod.verify("2026-10-12")["errors"])
-    assert "below minimum fit score 60" in errors
-    result = ranking_mod.select_ranking("2026-10-12", [], False, keep_ranks=False)
-    assert result["ok"], result
-    ranking = ranking_mod.load_ranking(pool_day / "ranking.json")
-    assert [e.job_id for e in ranking.top] == ["li:1", "li:4"]
-    assert ranking.reserve == []  # poor fits cannot return as replacement candidates
-    assert result["warnings"]  # coverage shortfalls are allowed and reported
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_min_score_leaves_rnd_and_region_slots_empty_and_warns(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:a", country="DE"),
+        job_factory(job_id="li:rnd", country="DE"),
+        job_factory(job_id="li:se", country="SE"),
+    ]
+    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
+        top=[_build_scored(job_id="li:a", score=90), _build_scored(job_id="li:rnd", score=59, is_rnd=True)],
+        reserve=[_build_scored(job_id="li:se", score=58, region_group="Nordics")],
+        excluded=[],
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+
+    ranking: _ranking.Ranking = rules.build_ranking(
+        agent_ranking=agent_ranking, kept=[], with_availability=True
+    )
+    assert _describe(ranked_jobs=ranking.selected) == ["li:a 1 top"]
+    assert ranking.reserve == []
+    assert ranking.warnings == [
+        "only 1 valid postings with score >= 60 (top_n 2)",
+        "only 0 R&D roles with score >= 60 (min_rnd 1)",
+        "region group Nordics has no valid posting with score >= 60",
+    ]
 
 
-def test_profile_mismatch_exclusion_is_supported():
-    schema = json.loads((ranking_mod.ROOT / "orchestrator/ranking.schema.json").read_text())
-    assert "profile_mismatch" in schema["properties"]["excluded"]["items"]["properties"]["reason"]["enum"]
-    excluded = ranking_mod.Excluded(job_id="li:1", reason="profile_mismatch",
-                                    detail="Postdoc requires experimental particle physics research")
-    assert excluded.reason in ranking_mod.EXCLUSION_REASONS
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_reserve_keeps_reserve_n_plus_next_rnd_and_next_job_per_region_group(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:a", country="DE"),
+        job_factory(job_id="li:b", country="DE"),
+        job_factory(job_id="li:rnd1", country="DE"),
+        job_factory(job_id="li:se1", country="SE"),
+        job_factory(job_id="li:c", country="DE"),
+        job_factory(job_id="li:d", country="DE"),
+        job_factory(job_id="li:rnd2", country="DE"),
+        job_factory(job_id="li:se2", country="SE"),
+        job_factory(job_id="li:weak", country="DE"),
+    ]
+    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
+        top=[_build_scored(job_id="li:a", score=90), _build_scored(job_id="li:b", score=80)],
+        reserve=[
+            _build_scored(job_id="li:c", score=75),
+            _build_scored(job_id="li:d", score=72),
+            _build_scored(job_id="li:rnd1", score=70, is_rnd=True),
+            _build_scored(job_id="li:se1", score=68),
+            _build_scored(job_id="li:rnd2", score=64, is_rnd=True),
+            _build_scored(job_id="li:se2", score=62),
+            _build_scored(job_id="li:weak", score=59, is_rnd=True),
+        ],
+        excluded=[],
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+    assert rules.search.ranking.reserve_n == 1
+
+    ranking: _ranking.Ranking = rules.build_ranking(
+        agent_ranking=agent_ranking, kept=[], with_availability=True
+    )
+    assert _describe(ranked_jobs=ranking.selected) == [
+        "li:a 1 top",
+        "li:b 2 top",
+        "li:rnd1 3 rnd",
+        "li:se1 4 region",
+    ]
+    assert [x.job_id for x in ranking.reserve] == ["li:c", "li:rnd2", "li:se2"]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_region_group_comes_from_the_job_country_not_from_the_agent(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:a", country="DE"),
+        job_factory(job_id="li:b", country="DE"),
+        job_factory(job_id="li:rnd", country="DE"),
+        job_factory(job_id="li:se", country="SE"),
+    ]
+    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
+        top=[
+            _build_scored(job_id="li:a", score=90, region_group="Nordics"),
+            _build_scored(job_id="li:b", score=80),
+        ],
+        reserve=[
+            _build_scored(job_id="li:rnd", score=70, is_rnd=True),
+            _build_scored(job_id="li:se", score=65, region_group="DACH"),
+        ],
+        excluded=[],
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+
+    ranking: _ranking.Ranking = rules.build_ranking(
+        agent_ranking=agent_ranking, kept=[], with_availability=True
+    )
+    assert [f"{x.job_id} {x.slot} {x.region_group}" for x in ranking.selected] == [
+        "li:a top DACH",
+        "li:b top DACH",
+        "li:rnd rnd DACH",
+        "li:se region Nordics",
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_job_without_country_has_no_region_group_and_fills_no_region_slot(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:a", country="DE"),
+        job_factory(job_id="li:b", country="DE"),
+        job_factory(job_id="li:rnd", country="DE"),
+        job_factory(job_id="li:x"),
+    ]
+    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
+        top=[_build_scored(job_id="li:a", score=90), _build_scored(job_id="li:b", score=80)],
+        reserve=[
+            _build_scored(job_id="li:rnd", score=70, is_rnd=True),
+            _build_scored(job_id="li:x", score=65, region_group="Nordics"),
+        ],
+        excluded=[],
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+    assert rules.search.region.default_country == "DE"
+
+    ranking: _ranking.Ranking = rules.build_ranking(
+        agent_ranking=agent_ranking, kept=[], with_availability=True
+    )
+    assert [f"{x.job_id} {x.slot} {x.region_group}" for x in ranking.selected] == [
+        "li:a top DACH",
+        "li:b top DACH",
+        "li:rnd rnd DACH",
+    ]
+    assert [f"{x.job_id} {x.region_group}" for x in ranking.reserve] == ["li:x None"]
+    assert ranking.warnings == ["region group Nordics has no valid posting with score >= 60"]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_drop_without_reserve_moves_later_ranks_up(
+    ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
+) -> None:
+    """Docu"""
+    ranking: _ranking.Ranking = _build_dropping_ranking(ranked_job_factory=ranked_job_factory).model_copy(
+        update={"reserve": []}
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=[])
+
+    dropped: _ranking.Ranking = rules.apply_drop(
+        ranking=ranking, job_id="li:a", reason=_vocabulary.ExclusionReason.closed
+    )
+    assert _describe(ranked_jobs=dropped.selected) == ["li:b 1 top", "li:c 2 rnd"]
+    assert dropped.warnings == ["no reserve job replaces li:a (top); later ranks moved up by one"]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_verify_flags_rank_gap_low_score_wrong_region_and_earlier_suggestion(
+    job_factory: typing.Callable[..., _job.Job], ranked_job_factory: typing.Callable[..., _ranking.RankedJob]
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:a", country="DE"),
+        job_factory(job_id="li:b", country="SE"),
+    ]
+    rules: ranking_core.RankingRules = _build_rules(
+        jobs=jobs, earlier_suggestions={"li:a": datetime.date(2026, 12, 5)}
+    )
+    ranking: _ranking.Ranking = _ranking.Ranking(
+        date=RUN_DATE,
+        selected=[
+            ranked_job_factory(job_id="li:a", score=90, rank=1, slot="top"),
+            ranked_job_factory(job_id="li:b", score=59, rank=3, slot="top"),
+        ],
+        reserve=[],
+        excluded=[],
+        warnings=[],
+    )
+
+    report: _report.CheckReport = rules.verify(ranking=ranking)
+    assert report.errors == [
+        "ranks are not 1..N: [1, 3]",
+        "rank 1 (li:a): already_suggested (in the selection of 2026-12-05)",
+        "rank 3 (li:b): score 59 below min_score 60",
+        "rank 3 (li:b): region group DACH, but the job's country is in Nordics",
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_write_ranking_backs_up_the_previous_file(
+    tmp_path: pathlib.Path, ranked_job_factory: typing.Callable[..., _ranking.RankedJob]
+) -> None:
+    """Docu"""
+    paths: _paths.Paths = _paths.Paths(root=tmp_path, date=RUN_DATE)
+    paths.jobs_dir().mkdir(parents=True)
+    paths.ranking().write_text("previous")
+
+    ranking_core.write_ranking(
+        paths=paths, ranking=_build_dropping_ranking(ranked_job_factory=ranked_job_factory)
+    )
+    assert (paths.jobs_dir() / "ranking.prev.json").read_text() == "previous"
+    assert _ranking.Ranking.from_file(path=paths.ranking()) == _build_dropping_ranking(
+        ranked_job_factory=ranked_job_factory
+    )
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+SEARCH_TOML: str = """
+[region]
+countries = ["DE"]
+default_country = "DE"
+
+[region.groups]
+DACH = ["DE"]
+
+[arbeitsagentur]
+queries = ["Data Scientist"]
+page_size = 100
+max_pages = 5
+max_details_per_run = 300
+request_delay_s = 0.5
+
+[linkedin_alerts]
+sender = "jobalerts-noreply@linkedin.com"
+lookback_hours = 26
+
+[enrich]
+max_jobs = 15
+max_jobs_multi_day = 30
+
+[company_enrich]
+min_description = 200
+title_match = 0.5
+delay_s = { min_s = 3, max_s = 8 }
+linkedin_fallback = true
+job_boards = []
+
+[languages]
+owner = { de = "C2", en = "C2" }
+learnable_level = "B1"
+unlevelled_required = "C1"
+
+[ranking]
+top_n = 10
+min_score = 60
+min_rnd = 2
+reserve_n = 6
+max_posting_age_days = 14
+max_replacements = 3
+
+[filters]
+exclude_companies = []
+"""
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_configure_from_paths_reads_the_selection_of_an_earlier_day(
+    tmp_path: pathlib.Path,
+    job_factory: typing.Callable[..., _job.Job],
+    ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
+) -> None:
+    """Docu"""
+    paths: _paths.Paths = _paths.Paths(root=tmp_path, date=RUN_DATE)
+    paths.search_toml().parent.mkdir(parents=True)
+    paths.search_toml().write_text(SEARCH_TOML)
+    _job.save_jobs(path=paths.raw_jobs(), jobs=[job_factory(job_id="li:new", country="DE")])
+    earlier: _paths.Paths = _paths.Paths(root=tmp_path, date=datetime.date(2026, 12, 6))
+    _job.save_jobs(
+        path=earlier.raw_jobs(),
+        jobs=[job_factory(job_id="li:a", country="DE"), job_factory(job_id="li:e", country="DE")],
+    )
+    earlier_ranking: _ranking.Ranking = _build_dropping_ranking(
+        ranked_job_factory=ranked_job_factory
+    ).model_copy(update={"date": earlier.date})
+    ranking_core.write_ranking(paths=earlier, ranking=earlier_ranking)
+
+    rules: ranking_core.RankingRules = ranking_core.RankingRules.configure_from_paths(paths=paths)
+    assert rules.earlier_suggestions == {
+        "li:a": datetime.date(2026, 12, 6),
+        "li:b": datetime.date(2026, 12, 6),
+        "li:c": datetime.date(2026, 12, 6),
+    }
+    assert [x.job_id for x in rules.earlier_jobs] == ["li:a"]

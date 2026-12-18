@@ -1,120 +1,429 @@
-import json
-from datetime import date, datetime, timezone
+"""Docu"""
+
+import datetime
+import typing
 
 import pytest
 
-import bot.verify_jobs as vj
-from bot.models import Job, save_jobs
+from bot.common import _config, _vocabulary
+from bot.core import _verify_jobs
+from bot.model import _enrich, _job, _link_log
 
-NOW = datetime(2026, 10, 12, 11, 0, tzinfo=timezone.utc)
-TEXT = "Tasks and requirements. " * 20
-
-
-def job(job_id, **kw):
-    base = dict(job_id=job_id, source="linkedin_alert" if job_id.startswith("li:") else "arbeitsagentur",
-                url="https://x", title="Data Scientist", company="Acme", posted_at=date(2026, 10, 12),
-                description=TEXT, scraped_at=NOW)
-    return Job(**{**base, **kw})
-
-
-@pytest.fixture
-def env(tmp_path, monkeypatch):
-    monkeypatch.setattr(vj, "JOBS_DIR", tmp_path / "jobs")
-    return tmp_path
+RUN_DATE: datetime.date = datetime.date(2026, 12, 7)
+RUN_START: datetime.datetime = datetime.datetime(2026, 12, 7, 8, 0, tzinfo=datetime.UTC)
+LONG_DESCRIPTION: str = "Data Scientist at Acme. " + "We build models for customers. " * 20
+FORM: str = (
+    "Personal data\nFirst name\nLast name\nEmail address/login\nDate of birth\nResume\nUpload\n"
+    "Please confirm\nContinue\nCancel\n"
+) * 3
 
 
-def write(env, jobs, links=(), files=None):
-    folder = env / "jobs" / "2026-10-12"
-    save_jobs(folder / "raw_jobs.json", jobs)
-    (folder / "links.jsonl").write_text("".join(json.dumps(l) + "\n" for l in links))
-    paths = {}
-    for name, content in (files or {}).items():
-        path = env / name
-        path.write_text(content if isinstance(content, str) else json.dumps(content))
-        paths[name] = str(path)
-    return paths
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_visit(
+    *, kind: str, job_id: str, tool: str, ts: datetime.datetime = RUN_START
+) -> _link_log.LinkVisit:
+    """Docu"""
+    out: _link_log.LinkVisit = _link_log.LinkVisit(
+        ts=ts,
+        tool=tool,
+        kind=_link_log.LinkKind(kind),
+        job_id=job_id,
+        url="https://example.com/1",
+        final_url=None,
+        result=_link_log.VisitResult.ok,
+    )
+    return out
 
 
-def view(job_id, ts="2026-10-12T12:00:00+00:00"):
-    return {"ts": ts, "kind": "linkedin_view", "job_id": job_id, "result": "ok"}
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_enrich(*, opened: int) -> _enrich.EnrichResult:
+    """Docu"""
+    out: _enrich.EnrichResult = _enrich.EnrichResult(
+        opened=opened, enriched=opened, closed=0, failed=[], stopped=None
+    )
+    return out
 
 
-def test_ok_with_run_files(env):
-    p = write(env, [job("ba:1"), job("li:1"), job("li:2", description=None), job("li:3", description_source="job_board")],
-              links=[view("li:1", "2026-10-11T12:00:00+00:00"),  # earlier run: not counted
-                     view("li:1"), view("li:2"),
-                     {"ts": "2026-10-12T12:05:00+00:00", "kind": "employer_page", "job_id": "li:3", "result": "ok"}],
-              files={"ids.txt": "li:1  fits\nli:2  fits\nli:3  fits\n",
-                     "enrich.out": {"page_views": 2},
-                     "urls.txt": "li:2  -  nothing found\nli:3  https://board.example/3  job board: no official posting found\n",
-                     "company.out": {"enriched": [{"job_id": "li:3", "via": "search", "job_board": True}],
-                                     "unresolved": [{"job_id": "li:2", "reason": "no_url"}],
-                                     "linkedin_fallback_jobs": 0, "linkedin_page_views": 0}})
-    result = vj.verify("2026-10-12", "2026-10-12T11:30:00+00:00", p["ids.txt"], p["enrich.out"], p["urls.txt"],
-                       p["company.out"])
-    assert result["ok"], result
-    assert any("li:2" in w and "unresolved" in w for w in result["warnings"])
-    assert result["counts"]["linkedin_views"]["links_log"] == 2
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_checker(
+    *,
+    preselected_ids: list[str],
+    days: int = 1,
+    visits: list[_link_log.LinkVisit] | None = None,
+    enrich_results: list[_enrich.EnrichResult] | None = None,
+    company_results: list[_enrich.CompanyResult] | None = None,
+    url_requests: list[_enrich.UrlRequest] | None = None,
+    previous_count: int | None = None,
+) -> _verify_jobs.ScrapeChecker:
+    """Docu"""
+    out: _verify_jobs.ScrapeChecker = _verify_jobs.ScrapeChecker(
+        date=RUN_DATE,
+        days=days,
+        enrich_config=_config.EnrichConfig(max_jobs=15, max_jobs_multi_day=30),
+        min_description=200,
+        preselected_ids=preselected_ids,
+        since=RUN_START,
+        visits=visits or [],
+        enrich_results=enrich_results,
+        company_results=company_results,
+        url_requests=url_requests,
+        previous_count=previous_count,
+    )
+    return out
 
 
-def test_errors(env):
-    p = write(env, [job("ba:1", posted_at=date(2026, 10, 1)), job("ba:2", description=None),
-                    job("li:1", description=None), job("li:2", description_source="job_board")],
-              links=[view("li:1")],
-              files={"ids.txt": "li:1\n", "enrich.out": {"page_views": 16},
-                     "urls.txt": "li:2  https://board.example/2  official\n",
-                     "company.out": {"enriched": [{"job_id": "li:2", "via": "search", "job_board": True}],
-                                     "unresolved": [], "linkedin_fallback_jobs": 0, "linkedin_page_views": 1}})
-    errors = " | ".join(vj.verify("2026-10-12", "2026-10-12_000000", p["ids.txt"], p["enrich.out"], p["urls.txt"],
-                                  p["company.out"])["errors"])
-    for expected in ("posted more than 2 days", "1/2 Arbeitsagentur jobs without description",
-                     "li:1 has no description", "does not say that no official posting", "opened 16 postings",
-                     "1 LinkedIn views for 0 fallback", "linkedin_view lines", "no employer_page line"):
-        assert expected in errors, expected
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_clean_day_has_no_errors_and_no_warnings(job_factory: typing.Callable[..., _job.Job]) -> None:
+    """Docu"""
+    ba_job: _job.Job = job_factory(
+        job_id="ba:1",
+        source="arbeitsagentur",
+        description=LONG_DESCRIPTION,
+        description_source="arbeitsagentur",
+    )
+    li_job: _job.Job = job_factory(
+        job_id="li:1",
+        posted_at="2026-12-06",
+        description=LONG_DESCRIPTION,
+        description_source="linkedin_page",
+    )
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=["li:1"]).check(jobs=[ba_job, li_job])
+    assert report.errors == []
+    assert report.warnings == []
 
 
-def test_duplicates_and_plausibility(env):
-    save_jobs(env / "jobs" / "2026-10-11" / "raw_jobs.json", [job("ba:9")])
-    write(env, [job("ba:1"), job("ba:1")] + [job(f"ba:{i}") for i in range(10, 70)])
-    result = vj.verify("2026-10-12")
-    assert any("duplicate job_id" in e for e in result["errors"])
-    assert any("previous day had 1" in w for w in result["warnings"])
-    assert any("no jobs from linkedin_alert" in w for w in result["warnings"])
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_posting_older_than_days_plus_one_is_an_error(job_factory: typing.Callable[..., _job.Job]) -> None:
+    """Docu"""
+    job: _job.Job = job_factory(job_id="li:1", posted_at="2026-12-04")
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=[]).check(jobs=[job])
+    assert report.errors == ["li:1: posted_at 2026-12-04 is 3 days old (limit 2)"]
 
 
-def test_ba_description_at_api_limit_is_a_warning(env):
-    write(env, [job("ba:1", description="x" * vj.DESCRIPTION_LIMIT + " […]")])
-    result = vj.verify("2026-10-12")
-    assert result["ok"], result
-    assert any("ba:1" in w and "cut off by the API" in w for w in result["warnings"])
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_preselected_job_without_description_or_reason_is_an_error(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    job: _job.Job = job_factory(job_id="li:1")
+    unresolved_job: _job.Job = job_factory(job_id="li:2", unresolved_reason="no official posting found")
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=["li:1", "li:2", "li:3"]).check(
+        jobs=[job, unresolved_job]
+    )
+    assert report.errors == [
+        "preselected job has neither a description nor an unresolved reason: li:1",
+        "preselected job missing from raw_jobs.json: li:3",
+    ]
+    assert report.warnings == ["li:2: unresolved (no official posting found)", "no jobs from arbeitsagentur"]
 
 
-def test_enrich_summaries_of_first_attempt_and_retry_are_added_up(env):
-    p = write(env, [job("li:1"), job("li:2"), job("li:3")],
-              links=[view("li:1"), view("li:2"), view("li:3")],
-              files={"enrich.out": {"page_views": 2, "status": "error"}, "enrich_retry.out": {"page_views": 1}})
-    since = "2026-10-12T11:30:00+00:00"
-    assert not vj.verify("2026-10-12", since, enrich_summary=p["enrich.out"])["ok"]
-    result = vj.verify("2026-10-12", since, enrich_summary=[p["enrich.out"], p["enrich_retry.out"]])
-    assert result["ok"], result
-    assert result["counts"]["linkedin_views"]["linkedin_enrich"] == 3
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_company_site_description_needs_url_and_should_name_the_job(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    job: _job.Job = job_factory(
+        job_id="li:1",
+        description="Short text about a bakery …",
+        description_source="company_site",
+    )
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=[]).check(jobs=[job])
+    assert report.errors == [
+        "li:1: company_site description without description_url",
+        "li:1: no employer_page line with result ok in links.jsonl",
+    ]
+    assert report.warnings == [
+        "li:1: description is short (27 characters)",
+        "li:1: description looks cut off (ends with '…')",
+        "li:1: company_site description names neither title nor company",
+        "no jobs from arbeitsagentur",
+    ]
 
 
-def test_multi_day_lookback(env):
-    # A week-long run (orchestrate.sh --days 7): older posted_at and more LinkedIn views are allowed.
-    p = write(env, [job("ba:1", posted_at=date(2026, 10, 6)), job("li:1")],
-              files={"enrich.out": {"page_views": 25}})
-    daily = vj.verify("2026-10-12", enrich_summary=p["enrich.out"])
-    assert any("posted more than 2 days" in e for e in daily["errors"])
-    assert any("opened 25 postings (max 15)" in e for e in daily["errors"])
-    week = vj.verify("2026-10-12", enrich_summary=p["enrich.out"], days=7)
-    assert not any("posted more than" in e or "opened" in e for e in week["errors"]), week
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_empty_day_warns_for_every_source() -> None:
+    """Docu"""
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=[]).check(jobs=[])
+    assert report.errors == []
+    assert report.warnings == ["no jobs from arbeitsagentur", "no jobs from linkedin"]
 
 
-def test_application_form_description_is_an_error(env):
-    form = ("Personal data\nFirst name\nLast name\nEmail address/login\nDate of birth\nResume\nUpload\n"
-            "Please confirm\nContinue\nCancel\n") * 3
-    write(env, [job("ba:1"), job("li:1", description=form, description_source="company_site",
-                                  description_url="https://ats.example.com/Vacancies/1/Application/New/2")])
-    result = vj.verify("2026-10-12")
-    assert any("application form" in e and "li:1" in e for e in result["errors"]), result
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_run_files_that_agree_give_counts_and_an_unresolved_warning(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(
+            job_id="ba:1",
+            source="arbeitsagentur",
+            description=LONG_DESCRIPTION,
+            description_source="arbeitsagentur",
+        ),
+        job_factory(job_id="li:1", description=LONG_DESCRIPTION, description_source="linkedin_page"),
+        job_factory(job_id="li:2", unresolved_reason="no_url"),
+        job_factory(
+            job_id="li:3",
+            description=LONG_DESCRIPTION,
+            description_source="job_board",
+            description_url="https://board.example/3",
+        ),
+    ]
+    visits: list[_link_log.LinkVisit] = [
+        _build_visit(
+            kind="linkedin_view",
+            job_id="li:1",
+            tool="linkedin-enrich",
+            ts=datetime.datetime(2026, 12, 6, 8, 0, tzinfo=datetime.UTC),
+        ),
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="linkedin-enrich"),
+        _build_visit(kind="linkedin_view", job_id="li:2", tool="linkedin-enrich"),
+        _build_visit(kind="employer_page", job_id="li:3", tool="company-enrich"),
+    ]
+    url_requests: list[_enrich.UrlRequest] = [
+        _enrich.UrlRequest(
+            job_id="li:2",
+            url=None,
+            description_source=_vocabulary.DescriptionSource.company_site,
+            note="nothing found",
+        ),
+        _enrich.UrlRequest(
+            job_id="li:3",
+            url="https://board.example/3",
+            description_source=_vocabulary.DescriptionSource.job_board,
+            note="job board: no official posting found",
+        ),
+    ]
+    checker: _verify_jobs.ScrapeChecker = _build_checker(
+        preselected_ids=["li:1", "li:2", "li:3"],
+        visits=visits,
+        enrich_results=[_build_enrich(opened=2)],
+        url_requests=url_requests,
+    )
+
+    report: _verify_jobs.ScrapeReport = checker.check(jobs=jobs)
+
+    assert report == _verify_jobs.ScrapeReport(
+        errors=[],
+        warnings=["li:2: unresolved (no_url)"],
+        counts=_verify_jobs.ScrapeCounts(
+            per_source={_vocabulary.JobSource.arbeitsagentur: 1, _vocabulary.JobSource.linkedin: 3},
+            linkedin_views_logged=2,
+            linkedin_views_reported=2,
+        ),
+    )
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_run_file_mismatches_are_errors(job_factory: typing.Callable[..., _job.Job]) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(
+            job_id="ba:1",
+            source="arbeitsagentur",
+            posted_at="2026-12-01",
+            description=LONG_DESCRIPTION,
+            description_source="arbeitsagentur",
+        ),
+        job_factory(job_id="ba:2", source="arbeitsagentur"),
+        job_factory(job_id="li:1"),
+        job_factory(
+            job_id="li:2",
+            description=LONG_DESCRIPTION,
+            description_source="job_board",
+            description_url="https://board.example/2",
+        ),
+    ]
+    visits: list[_link_log.LinkVisit] = [
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="linkedin-enrich"),
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="company-enrich"),
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="company-enrich"),
+    ]
+    checker: _verify_jobs.ScrapeChecker = _build_checker(
+        preselected_ids=["li:1"],
+        visits=visits,
+        enrich_results=[_build_enrich(opened=16)],
+        url_requests=[
+            _enrich.UrlRequest(
+                job_id="li:2",
+                url="https://board.example/2",
+                description_source=_vocabulary.DescriptionSource.job_board,
+                note="official",
+            )
+        ],
+    )
+
+    report: _verify_jobs.ScrapeReport = checker.check(jobs=jobs)
+
+    assert report.errors == [
+        "preselected job has neither a description nor an unresolved reason: li:1",
+        "ba:1: posted_at 2026-12-01 is 6 days old (limit 2)",
+        "li:2: no employer_page line with result ok in links.jsonl",
+        "li:2: company_urls.txt does not say that no official posting was found",
+        "1/2 Arbeitsagentur jobs without description",
+        "linkedin-enrich opened 16 postings (max 15)",
+        "1 linkedin_view lines of linkedin-enrich in links.jsonl since 2026-12-07 08:00:00+00:00,"
+        " the enrich summaries say 16",
+        "li:1: 2 LinkedIn views by company-enrich (max 1 per job)",
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_duplicates_and_a_jump_against_the_previous_day(job_factory: typing.Callable[..., _job.Job]) -> None:
+    """Docu"""
+    ba_job: _job.Job = job_factory(
+        job_id="ba:1",
+        source="arbeitsagentur",
+        description=LONG_DESCRIPTION,
+        description_source="arbeitsagentur",
+    )
+    other_job: _job.Job = ba_job.with_changes(changes={"job_id": "ba:2"})
+
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=[], previous_count=1).check(
+        jobs=[ba_job, ba_job, other_job, other_job]
+    )
+
+    assert report.errors == ["duplicate job_id: ba:1", "duplicate job_id: ba:2"]
+    assert report.warnings == [
+        "no jobs from linkedin",
+        "far more postings than normal: 4 for 1 day(s), the previous day had 1",
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_ba_description_cut_off_by_the_api_is_a_warning(job_factory: typing.Callable[..., _job.Job]) -> None:
+    """Docu"""
+    job: _job.Job = job_factory(
+        job_id="ba:1",
+        source="arbeitsagentur",
+        description=f"{LONG_DESCRIPTION} […]",
+        description_source="arbeitsagentur",
+    )
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=[]).check(jobs=[job])
+    assert report.errors == []
+    assert report.warnings == [
+        "ba:1: Arbeitsagentur description cut off by the API (ends with '[…]')",
+        "no jobs from linkedin",
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_enrich_summaries_of_first_attempt_and_retry_are_added_up() -> None:
+    """Docu"""
+    visits: list[_link_log.LinkVisit] = [
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="linkedin-enrich"),
+        _build_visit(kind="linkedin_view", job_id="li:2", tool="linkedin-enrich"),
+        _build_visit(kind="linkedin_view", job_id="li:3", tool="linkedin-enrich"),
+    ]
+    checker: _verify_jobs.ScrapeChecker = _build_checker(
+        preselected_ids=[], visits=visits, enrich_results=[_build_enrich(opened=2), _build_enrich(opened=1)]
+    )
+
+    report: _verify_jobs.ScrapeReport = checker.check(jobs=[])
+
+    assert report.errors == []
+    assert report.counts.linkedin_views_reported == 2 + 1
+    assert report.counts.linkedin_views_logged == 3
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class DaysCase(typing.NamedTuple):
+    """Docu"""
+
+    days: int
+    expected: list[str]
+
+
+days_cases: list[DaysCase] = [
+    DaysCase(
+        days=1,
+        expected=[
+            "li:1: posted_at 2026-12-01 is 6 days old (limit 2)",
+            "linkedin-enrich opened 25 postings (max 15)",
+        ],
+    ),
+    DaysCase(days=7, expected=[]),
+]
+
+
+@pytest.mark.parametrize("case", days_cases)
+def test_multi_day_run_allows_older_postings_and_more_linkedin_views(
+    case: DaysCase, job_factory: typing.Callable[..., _job.Job]
+) -> None:
+    """Docu"""
+    job: _job.Job = job_factory(job_id="li:1", posted_at="2026-12-01")
+    visits: list[_link_log.LinkVisit] = [
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="linkedin-enrich")
+    ] * 25
+    checker: _verify_jobs.ScrapeChecker = _build_checker(
+        preselected_ids=[], days=case.days, visits=visits, enrich_results=[_build_enrich(opened=25)]
+    )
+
+    report: _verify_jobs.ScrapeReport = checker.check(jobs=[job])
+
+    assert report.errors == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_application_form_description_is_an_error(job_factory: typing.Callable[..., _job.Job]) -> None:
+    """Docu"""
+    job: _job.Job = job_factory(
+        job_id="li:1",
+        description=FORM,
+        description_source="company_site",
+        description_url="https://ats.example.com/Vacancies/1/Application/New/2",
+    )
+    visits: list[_link_log.LinkVisit] = [
+        _build_visit(kind="employer_page", job_id="li:1", tool="company-enrich")
+    ]
+
+    report: _verify_jobs.ScrapeReport = _build_checker(preselected_ids=[], visits=visits).check(jobs=[job])
+
+    assert report.errors == [
+        "li:1: description is an application form (https://ats.example.com/Vacancies/1/Application/New/2)"
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_company_enrich_views_must_match_its_summary() -> None:
+    """Docu"""
+    visits: list[_link_log.LinkVisit] = [
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="company-enrich"),
+        _build_visit(kind="linkedin_view", job_id="li:2", tool="company-enrich"),
+    ]
+    company_result: _enrich.CompanyResult = _enrich.CompanyResult(
+        resolved=[], unresolved=[], linkedin_fallback_jobs=0, linkedin_page_views=1
+    )
+    checker: _verify_jobs.ScrapeChecker = _build_checker(
+        preselected_ids=[], visits=visits, company_results=[company_result]
+    )
+
+    report: _verify_jobs.ScrapeReport = checker.check(jobs=[])
+
+    assert report.errors == [
+        "company-enrich: 1 LinkedIn views for 0 fallback jobs",
+        "2 linkedin_view lines of company-enrich in links.jsonl since 2026-12-07 08:00:00+00:00,"
+        " the company-enrich summaries say 1",
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_company_enrich_summaries_of_first_attempt_and_retry_are_added_up() -> None:
+    """Docu"""
+    visits: list[_link_log.LinkVisit] = [
+        _build_visit(kind="linkedin_view", job_id="li:1", tool="company-enrich"),
+        _build_visit(kind="linkedin_view", job_id="li:2", tool="company-enrich"),
+    ]
+    first_result: _enrich.CompanyResult = _enrich.CompanyResult(
+        resolved=[], unresolved=[], linkedin_fallback_jobs=1, linkedin_page_views=1
+    )
+    retry_result: _enrich.CompanyResult = _enrich.CompanyResult(
+        resolved=[], unresolved=[], linkedin_fallback_jobs=2, linkedin_page_views=1
+    )
+    checker: _verify_jobs.ScrapeChecker = _build_checker(
+        preselected_ids=[], visits=visits, company_results=[first_result, retry_result]
+    )
+
+    report: _verify_jobs.ScrapeReport = checker.check(jobs=[])
+
+    assert report.errors == []

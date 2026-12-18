@@ -1,82 +1,64 @@
-# What the pipeline searches for. Edit freely; every stage reads this file.
+# What to search for, and the ranking rules.
 
 [region]
-# Target countries (English names). Jobs elsewhere are dropped.
-countries = ["Germany", "Austria", "Switzerland", "Netherlands", "Belgium", "Luxembourg",
-             "Denmark", "Sweden", "Norway", "United Kingdom", "Ireland"]
+# Target countries. merge-jobs drops jobs with a known country elsewhere.
+countries = ["DE", "AT", "CH", "NL", "BE", "LU", "DK", "SE", "NO", "GB", "IE"]
+# The owner's own country; LinkedIn leaves it out of locations.
+default_country = "DE"
 
 [region.groups]
-# Region groups for the coverage rule of the ranking: each group with a valid posting gets at least one entry.
-DACH = ["Germany", "Austria", "Switzerland"]
-Benelux = ["Netherlands", "Belgium", "Luxembourg"]
-Nordics = ["Denmark", "Sweden", "Norway"]
-UK_IE = ["United Kingdom", "Ireland"]
+DACH = ["DE", "AT", "CH"]
+Benelux = ["NL", "BE", "LU"]
+Nordics = ["DK", "SE", "NO"]
+UK_IE = ["GB", "IE"]
 
 [arbeitsagentur]
-# One search per query, Germany-wide (plus partner listings from AT/CH).
-queries = ["Data Scientist", "Machine Learning", "Research Scientist", "Research Software Engineer",
-           "Quantitative Analyst", "Computational Physics", "Physiker Consultant", "Data Science Consultant",
-           # R&D (pharma/biotech/chemistry)
-           "Computational Chemistry", "Computational Biology", "Bioinformatik", "Molecular Modelling",
-           "Scientist Drug Discovery", "Research Scientist Pharma"]
-published_within_days = 1
+queries = ["Data Scientist", "Machine Learning Engineer", "AI Engineer"]
+page_size = 100
+max_pages = 5
+# jobdetails requests per day of lookback (`--days N` allows N times as many), and the pause between two.
 max_details_per_run = 300
 request_delay_s = 0.5
 
 [linkedin_alerts]
 sender = "jobalerts-noreply@linkedin.com"
-# Slight overlap with the previous day; duplicates are removed against earlier days.
+# Lookback of a one-day run, with 2 h overlap to the previous day; `--days N` adds 24 h per extra day.
 lookback_hours = 26
-# LinkedIn omits the country for jobs in your own country ("Berlin"); use this then.
-default_country = "Germany"
-# Keyword string used for the LinkedIn alerts (one alert per country, see docs/setup-linkedin-alerts.md).
-keywords = '("data scientist" OR "machine learning" OR "research scientist" OR "research software engineer" OR "quantitative" OR "computational" OR physicist OR "IT Consulting" OR "Berater" OR "drug discovery" OR "molecular modelling" OR "molecular modeling" OR bioinformatics OR "R&D scientist")'
 
-[linkedin_enrich]
+[enrich]
 max_jobs = 15
-# Cap for a multi-day run (`orchestrate.sh --days N`, N > 1).
 max_jobs_multi_day = 30
-# Random pause between two postings: delay_max_s * Beta(a, b) seconds. Beta(1.2, 6) puts most of the
-# mass near 0 but not at 0: median ~16 s, mean ~20 s, 90 % below ~42 s, never above delay_max_s.
-delay_beta = [1.2, 6.0]
-delay_max_s = 120
 
 [company_enrich]
-# Descriptions for preselected jobs that still have none, read from the employer's own posting.
+# Employer pages (company-enrich): minimum description length, share of the job title's words that must
+# appear in the page title or <h1>, pause between two pages (uniform, seconds), LinkedIn button fallback allowed.
 min_description = 200
-# Share of the job title's words that must appear in the employer page's title/text.
 title_match = 0.5
-# Pause between two employer pages (uniform, seconds); different hosts, so short is fine.
-delay_s = [3, 8]
-# Allow the LinkedIn "Apply on company website" fallback (only with --linkedin-fallback).
+delay_s = { min_s = 3, max_s = 8 }
 linkedin_fallback = true
-# Job boards (domain incl. subdomains). Used only as a last resort, when no official posting exists;
-# descriptions read there are stored as description_source = "job_board" instead of "company_site".
+# Job boards (domain incl. subdomains): a description read there is stored as description_source = "job_board".
 job_boards = ["stepstone.de", "stepstone.at", "stepstone.be", "stepstone.nl", "indeed.com", "xing.com", "yourfirm.de",
               "glassdoor.com", "glassdoor.de", "monster.de", "jobware.de", "stellenanzeigen.de", "kimeta.de",
               "jobjump.net", "meinestadt.de", "academics.de", "experteer.de", "jooble.org", "careerjet.de",
               "jobs.ch", "jobup.ch", "karriere.at", "totaljobs.com", "reed.co.uk", "jobindex.dk", "finn.no",
               "nationalevacaturebank.nl", "welcometothejungle.com", "aerztestellen.aerzteblatt.de"]
 
-[filters]
-exclude_companies = []
-
 [languages]
-# The owner's language levels (CEFR; native = C2). Ranking excludes a job if it *requires* a language above
-# max(owner level, learnable_max); "nice to have" languages never exclude.
-owner = { German = "C2", English = "C2", Swedish = "A2" }
-learnable_max = "B1"
-# Letters are only written in these languages (posting in German -> German letter, anything else -> English).
-letter_languages = ["de", "en"]
+# CEFR level per ISO 639-1 code; native = C2.
+owner = { de = "C2", en = "C2", fr = "B1" }
+learnable_level = "B1"
+unlevelled_required = "C1"
 
 [ranking]
-# Selection: the best top_n; then R&D roles are added until there are min_rnd; then for
-# every region group without an entry, that group's best valid job is added. So 10 to 10 + min_rnd + 4 entries.
+# Selection: the best top_n; then R&D roles until there are min_rnd; then the best job of every region group
+# without an entry. Fit wins over headcount: a job below min_score fills no slot and stays out of the reserve.
 top_n = 10
-# Fit takes precedence over headcount, R&D minimum and regional coverage.
 min_score = 60
 min_rnd = 2
-# Next-best valid jobs kept in ranking.json to replace ranked jobs that turn out closed or stale (replace-ranked).
+# Next-best valid jobs kept as replacements (plus the next min_rnd R&D roles and the next job per region group).
 reserve_n = 6
-# Exclude postings whose LinkedIn page shows a posting date older than this (listed_at), or that are closed.
 max_posting_age_days = 14
+max_replacements = 3
+
+[filters]
+exclude_companies = []
