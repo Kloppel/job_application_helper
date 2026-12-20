@@ -1,49 +1,53 @@
-% Example motivation letter (fictional applicant, fictional company).
-% REPLACE THIS FILE with one of your own finished letters: the writer agents copy it for every application and use it
-% as the reference for tone, length (7-9 paragraphs, 450-650 words) and structure. Keep the \documentclass line.
-% After replacing it, update [application] template_leftovers in config/settings.toml with the distinctive words of
-% your letter (company, city, street, job title), so check-letter catches copy-paste leftovers.
 \documentclass[11pt]{brownletter}
 
 \name{Alex Example}
-
-\signature{Alex Example\\ M. Sc. Physics}
-
-\date{\today}
-
-\subject{\textbf{Application for Senior Example Analyst -- Data Science}}
+\signature{Alex Example}
+\subject{Senior Example Engineer}
 
 \begin{document}
-
-\begin{letter}{
-    Example Corp GmbH, \\
-    Musterstrasse 1, \\
-    12345 Musterstadt, \\
-    Germany
-}
+\begin{letter}{Example Corp\\Human Resources\\Samplestreet 12\\54321 Sampletown}
 
 \opening{Dear Hiring Team,}
 
-the opportunity to combine quantitative modelling, scientific software development and modern data science to solve practical problems makes the Senior Example Analyst position at Example Corp particularly appealing to me. As a physicist with several years of experience in computational research and the analysis of large, complex datasets, I am especially interested in developing data-driven methods that have a direct effect on products and decisions.
+I am writing to apply for the position of Senior Example Engineer at Example Corp. Your posting asks for
+someone who can turn noisy measurement data into reliable models and who enjoys explaining those models to
+colleagues outside the data team. That combination describes the work I have done for the past six years,
+and it is the reason this role caught my attention immediately.
 
-During my doctoral research, I have focused on the computational investigation of complex physical systems using numerical simulations and statistical analysis. My work involves processing and interpreting large quantities of simulation data, identifying meaningful relationships, and developing new computational methods. A central aspect of this research is the critical evaluation of numerical results and the connection between mathematical models, physical assumptions and observable behaviour.
+In my current position as a data scientist at Fictional Analytics, I build forecasting and anomaly detection
+models for industrial sensor data. My most recent project replaced a rule-based alarm system with a gradient
+boosting model that flags faulty sensors two days earlier than before. I owned the project from the first
+data audit to the deployment as a scheduled service, and I still maintain it together with the operations
+team, who now use its weekly report to plan their maintenance work.
 
-A particular focus of my work has been the development of machine-learning models that incorporate domain knowledge. I designed and trained a neural network that respects the symmetries of the underlying problem and thereby generalises from comparatively little training data. These projects have given me extensive experience in selecting and implementing suitable methods, evaluating their predictive performance, and translating scientific questions into well-defined modelling problems.
+Before that, I completed a doctorate in experimental physics at the University of Exampletown. My thesis
+dealt with the analysis of spectroscopic time series, which taught me to handle large, imperfect data sets
+with care: I calibrated instruments, quantified uncertainties and wrote analysis code that other members of
+the group continued to use after I left. This background shapes how I approach every modelling task today.
 
-My background in statistical modelling extends beyond my doctoral topic. In my Master's thesis, I developed, implemented and tested probabilistic latent-variable models for multivariate time series. This work required a thorough understanding of probability theory, stochastic processes and numerical methods, and it strengthened my ability to judge whether a model suits the data at hand.
+The methods your team lists are the ones I use daily. I work with time-series analysis, regression and
+classification models, Bayesian inference for small data sets, and careful validation with held-out periods
+instead of random splits. I document assumptions and limitations next to each result, because a model is only
+useful when its users know where it can be trusted.
 
-I have also gained practical experience outside academic research. As a Data Scientist in the financial sector, I built a rule-based monitoring system and subsequently a neural-network model to detect anomalies in customer data. Beyond model development, I worked with several departments to clarify operational requirements and presented technical results to senior management.
+Beyond modelling, I have supervised two master students, organised an internal reading group on causal
+inference and given talks at two international conferences. These experiences taught me to structure complex
+topics for different audiences, a skill your posting rightly names as essential for a senior role.
 
-Python is my primary language for statistical analysis, machine learning and scientific software development. I also work with SQL, Git and Bash, and I am used to building reproducible computational workflows on my own. I would welcome the opportunity to apply these skills to the analytical platform at Example Corp.
+On the technical side, I write production code in Python with pandas, scikit-learn and PyTorch, test it with
+pytest, and deploy it with Docker on a Kubernetes cluster. I use SQL for data extraction, Git for version
+control and continuous integration pipelines for every repository I am responsible for.
 
-What attracts me most to this position is the chance to bring rigorous quantitative methods into an applied, product-oriented environment. Although my previous work has focused on research questions rather than on your specific industry, I am used to familiarising myself quickly with new systems, data sources and requirements.
+What attracts me most to Example Corp is your plan to bring predictive maintenance to medium-sized
+manufacturers. I would like to contribute my experience with sensor data where it has a direct effect on how
+machines are run. I have not yet worked with the cloud platform you mention, but I have learned comparable
+tools quickly in the past and look forward to doing so again.
 
-Throughout my academic career, I have worked in interdisciplinary and international teams, published and presented my results at conferences, and supervised students. I am comfortable explaining complex analytical results to audiences with different technical backgrounds, in German as well as in English.
+I enjoy working in teams where questions are welcome and results are shared openly. I would be glad to
+discuss in a personal conversation how I can support your team. My earliest possible start date is in three
+months, and I am happy to relocate to Sampletown.
 
-I would be delighted to contribute my background in physics, statistical modelling and machine learning to Example Corp, and I look forward to hearing from you.
-
-\closing{Yours sincerely,}
+\closing{Kind regards,}
 
 \end{letter}
-
 \end{document}

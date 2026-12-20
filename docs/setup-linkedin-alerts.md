@@ -1,46 +1,19 @@
-# Setup: LinkedIn job alerts (one-time)
+# LinkedIn job alerts (once)
 
-The pipeline reads LinkedIn's daily job-alert emails instead of scraping LinkedIn search.
-Create **one alert per country** with the same keyword string (11 alerts).
+The pipeline does not search LinkedIn. It reads the job-alert emails LinkedIn sends, so the alerts decide what
+LinkedIn contributes.
 
-## Keyword string
+1. Log in to LinkedIn, open *Jobs*, and search with your keyword string, e.g.
+   `("data scientist" OR "machine learning" OR "AI engineer" OR scientist)`.
+2. Set the location to one target country (e.g. `Germany`) and the filter *Date posted* to *Past 24 hours*.
+3. Switch on *Set alert*, then in the alert settings choose **Daily** and **Email** (not only notifications).
+4. Repeat for every country in `[region] countries` (DE, AT, CH, NL, BE, LU, DK, SE, NO, GB, IE): one alert per
+   country.
+5. Make sure the emails arrive from `jobalerts-noreply@linkedin.com` in the Gmail account of `gmail-auth`
+   (`[linkedin_alerts] sender`). Don't let a filter archive them into a label the query can't reach; the query
+   searches all mail of that sender.
 
-Copy it exactly (the quotes and the capitalised `OR` matter; LinkedIn supports boolean search):
-
-```
-("data scientist" OR "machine learning" OR "research scientist" OR "research software engineer" OR "quantitative" OR "computational" OR physicist OR "IT Consulting" OR "Berater" OR "drug discovery" OR "molecular modelling" OR "molecular modeling" OR bioinformatics OR "R&D scientist")
-```
-
-The same string is in `config/search.toml` (`[linkedin_alerts] keywords`). If you change it there, update the alerts too.
-**2026-10-13:** the R&D terms (`"drug discovery"` … `"R&D scientist"`) were added for the R&D slots of the ranking;
-edit the 11 existing alerts and paste the new string.
-
-## Countries
-
-Germany · Austria · Switzerland · Netherlands · Belgium · Luxembourg · Denmark · Sweden · Norway · United Kingdom · Ireland
-
-## Steps (repeat for each country)
-
-1. Open <https://www.linkedin.com/jobs/> (personal Chrome or the bot Chrome; it's the same account).
-2. Paste the keyword string into the search box and enter the country as the location (pick the country entry
-   from the drop-down, not a city). Search.
-3. Optional filters: *Experience level* (e.g. Entry level, Associate, Mid-Senior level). Leave *Date posted*
-   alone; alerts only send new jobs anyway.
-4. Switch on **"Set alert"** / **"Job alert"** at the top of the result list.
-5. In the alert settings that appear (or later under *Jobs → Job alerts / Preferences → Job alerts*):
-   - **Frequency: Daily**
-   - **Notify via: Email** (the app notification is optional)
-
-## Check the email settings once
-
-*Me → Settings & Privacy → Communications (Notifications) → Email → Job seeking → Job alerts*: must be **on**.
-The emails come from `jobalerts-noreply@linkedin.com` to the Gmail address of your LinkedIn account.
-
-In Gmail, do not create filters that **delete** these emails (archiving or labels are fine; the pipeline finds
-them in every folder, including the *Promotions* / *Updates* tabs).
-
-## Notes
-
-- The first emails arrive within about a day. Countries with few matching jobs may not send one every day.
-- LinkedIn limits the number of saved alerts (about 20 at the time of writing), so 11 fits.
-- If an alert is too broad or too narrow, edit it on LinkedIn and in `config/search.toml`.
+Set the LinkedIn interface (and thus the emails) to English or German; the parser knows the English and German
+wording of the noise lines. The alert's location is part of the email ("Ihre Jobbenachrichtigung für … in Schweden")
+and gives the country of every job whose location names none ("Göteborg"), so keep the location a country.
+After the first alert emails arrive, run `uv run collect-alerts` and compare `alert_jobs.json` with the emails.

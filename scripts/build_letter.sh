@@ -1,37 +1,34 @@
 #!/usr/bin/env bash
-# Compile the motivation letter of one application folder (TeX Live in WSL) and check it.
-#
-#   scripts/build_letter.sh applications/<date>/<Company>_<Position>
-#
-# Runs latexmk on the folder's MotLet_*.tex, keeps the LaTeX log as build.log, removes the aux files, then runs
-# `check-letter` (umlauts, language, page count, A4, template leftovers, company/title) and prints its JSON.
-# Exit code: 0 compiled and checked ok, 1 check failed, 2 LaTeX failed.
+# Compile the motivation letter of one application folder, keep the LaTeX log as build.log,
+# remove the aux files, then run check-letter (its JSON is this script's stdout and exit code).
+#   build_letter.sh FOLDER
+# Exit code: 0 compiled and checked ok, 1 check failed, 2 LaTeX failed (stdout: the first LaTeX errors as JSON).
 set -uo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIR="$(realpath "${1:?usage: build_letter.sh <application folder>}")"
-REL="$(realpath --relative-to="$ROOT" "$DIR")"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+folder="$(cd "$1" && pwd)"
+export PATH="/Library/TeX/texbin:$PATH"
 
 shopt -s nullglob
-texs=("$DIR"/MotLet_*.tex)
-if ((${#texs[@]} != 1)); then
-    echo "expected exactly one MotLet_*.tex in $REL" >&2
-    exit 2
+tex_files=("$folder"/MotLet_*.tex)
+if [[ ${#tex_files[@]} -ne 1 ]]; then
+    echo "{\"errors\": [\"expected exactly one MotLet_*.tex in $folder\"], \"warnings\": [], \"words\": 0, \"pages\": 0}"
+    exit 1
 fi
-tex="$(basename "${texs[0]}")"
-job="${tex%.tex}"
+tex="$(basename "${tex_files[0]}")"
+stem="${tex%.tex}"
 
-cd "$DIR" || exit 2
-latexmk -pdf -interaction=nonstopmode -halt-on-error -file-line-error "$tex" > build_latexmk.out 2>&1
-status=$?
-cp -f "$job.log" build.log 2>/dev/null
+cd "$folder" || exit 2
+rm -f "$stem.pdf" build.log
+latexmk -pdf -interaction=nonstopmode -halt-on-error "$tex" > latexmk.out 2>&1
+latex_status=$?
+# "Missing character" lines only reach the .log file, so build.log is the .log, not the terminal output.
+if [[ -f "$stem.log" ]]; then cp "$stem.log" build.log; else cp latexmk.out build.log; fi
 latexmk -c "$tex" > /dev/null 2>&1
-rm -f build_latexmk.out "$job.synctex.gz" "$job.out"
-if ((status != 0)); then
-    echo "LaTeX failed for $REL/$tex; first errors:" >&2
-    grep -m 5 -E '^(! |.*:[0-9]+: )' build.log >&2
+rm -f latexmk.out "$stem.log"
+if ((latex_status != 0)); then
+    grep -m 5 '^!' build.log | jq -R -s '{errors: (["LaTeX failed, see build.log"] + split("\n")[:-1]), warnings: [], words: 0, pages: 0}'
     exit 2
 fi
 
-cd "$ROOT" || exit 2
-scripts/uv.sh run --quiet check-letter "$REL"
+cd "$root" || exit 2
+exec uv run check-letter --folder "$folder"

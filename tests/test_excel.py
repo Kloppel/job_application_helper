@@ -1,210 +1,439 @@
+"""Docu"""
+
+import datetime
 import json
-import os
-from datetime import date, datetime, timezone
+import pathlib
+import shutil
+import typing
 
+import openpyxl
+import openpyxl.worksheet.datavalidation
+import openpyxl.worksheet.worksheet
 import pytest
-from openpyxl import load_workbook
 
-import bot.excel as excel
-from bot.applications import folder_name
-from bot.models import Job, save_jobs
+from bot.common import _paths
+from bot.core import _excel
+from bot.model import _applied, _job, _report
 
-NOW = datetime(2026, 10, 12, 11, 0, tzinfo=timezone.utc)
-REQUIREMENTS = """# Acme GmbH – Job 1
-- Posting: https://example.org/1 (description from: same URL)
-- How to apply: employer portal https://jobs.acme.example/apply/1).
-- Format: separate PDFs; size limit: 10 MB
-- Language of the application: en
-- Deadline: 2026-11-01
-"""
-
-
-def job(i: int) -> Job:
-    return Job(job_id=f"li:{i}", source="linkedin_alert", url=f"https://www.linkedin.com/jobs/view/{i}/",
-               title=f"Job {i}", company="Acme GmbH", location="Berlin", posted_at=date(2026, 10, 12),
-               external_apply_url=f"https://acme.example/{i}", description="text", scraped_at=NOW)
-
-
-def entry(rank: int, i: int) -> dict:
-    return {"rank": rank, "job_id": f"li:{i}", "score": 90 - rank, "company": "Acme GmbH", "title": f"Job {i}",
-            "letter_language": "en", "language_requirements": [], "reasoning": f"Fits {i}.",
-            "matching_points": ["PyTorch"], "gaps": []}
-
-
-@pytest.fixture
-def env(tmp_path, monkeypatch):
-    monkeypatch.setattr(excel, "JOBS_DIR", tmp_path / "jobs")
-    monkeypatch.setattr(excel, "APPLICATIONS_DIR", tmp_path / "applications")
-    monkeypatch.setattr(excel, "BACKUP_DIR", tmp_path / "backups")
-    monkeypatch.setattr(excel, "APPLIED_FILE", tmp_path / "applied.json")
-    (tmp_path / "applied.json").write_text("[]")
-    return tmp_path
+HEADERS: list[str] = [
+    "date",
+    "rank",
+    "score",
+    "company",
+    "position",
+    "location",
+    "workplace_type",
+    "posted_at",
+    "linkedin_url",
+    "apply_url",
+    "deadline",
+    "submission_format",
+    "application_folder",
+    "reasoning",
+    "status",
+    "notes",
+    "job_id",
+    "slot",
+]
 
 
-def day(env, d: str, ids: list[int], folders: tuple[int, ...] = ()) -> None:
-    save_jobs(env / "jobs" / d / "raw_jobs.json", [job(i) for i in ids])
-    (env / "jobs" / d / "ranking.json").write_text(json.dumps(
-        {"date": d, "top": [entry(r + 1, i) for r, i in enumerate(ids)], "excluded": [], "notes": ""}))
-    for i in folders:
-        folder = env / "applications" / d / folder_name("Acme GmbH", f"Job {i}")
-        folder.mkdir(parents=True)
-        (folder / "requirements.md").write_text(REQUIREMENTS, encoding="utf-8")
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _row(*, date: str, job_id: str, status: str, notes: str | None) -> list[str | int | None]:
+    """Docu"""
+    out: list[str | int | None] = [
+        date,
+        1,
+        70,
+        "Oldco",
+        "Analyst",
+        None,
+        None,
+        date,
+        None,
+        None,
+        None,
+        None,
+        None,
+        "old reasoning",
+        status,
+        notes,
+        job_id,
+        "top",
+    ]
+    return out
 
 
-def rows(path, sheet):
-    return excel.read_rows(load_workbook(path)[sheet])
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _write_workbook(
+    *,
+    path: pathlib.Path,
+    current: list[list[str | int | None]],
+    archive: list[list[str | int | None]],
+    headers: list[str] = HEADERS,
+) -> None:
+    """Docu"""
+    workbook: openpyxl.Workbook = openpyxl.Workbook()
+    current_sheet: openpyxl.worksheet.worksheet.Worksheet = workbook.active
+    current_sheet.title = "Current"
+    current_sheet.append(headers)
+    for row in current:
+        current_sheet.append(row)
+    archive_sheet: openpyxl.worksheet.worksheet.Worksheet = workbook.create_sheet("Archive")
+    archive_sheet.append(headers)
+    for row in archive:
+        archive_sheet.append(row)
+    workbook.save(path)
 
 
-def set_owner(path, sheet, job_id, **values):
-    wb = load_workbook(path)
-    ws = wb[sheet]
-    cols = excel.header(ws)
-    for r in excel.read_rows(ws):
-        if r["job_id"] == job_id:
-            for c, v in values.items():
-                ws.cell(r["_row"], cols[c]).value = v
-    wb.save(path)
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _write_run(*, root: pathlib.Path, date: str, job_id: str) -> _paths.Paths:
+    """Docu"""
+    paths: _paths.Paths = _paths.Paths(root=root, date=datetime.date.fromisoformat(date))
+    job: dict[str, str | None] = {
+        "job_id": job_id,
+        "source": "linkedin",
+        "url": f"https://www.linkedin.com/jobs/view/{job_id[3:]}/",
+        "title": "Data Scientist",
+        "company": "Acme",
+        "posted_at": date,
+        "scraped_at": f"{date}T08:00:00+01:00",
+        "external_apply_url": "https://acme.example.com/",
+    }
+    ranked: dict[str, str | int | bool | list[str]] = {
+        "job_id": job_id,
+        "score": 81,
+        "is_rnd": False,
+        "region_group": "DACH",
+        "letter_language": "en",
+        "language_requirements": [],
+        "reasoning": "Fits the profile.",
+        "matching_points": [],
+        "gaps": [],
+        "rank": 1,
+        "slot": "top",
+    }
+    ranking: dict[str, str | list[dict[str, str | int | bool | list[str]]] | list[str]] = {
+        "date": date,
+        "selected": [ranked],
+        "reserve": [],
+        "excluded": [],
+        "warnings": [],
+    }
+    paths.jobs_dir().mkdir(parents=True)
+    paths.raw_jobs().write_text(json.dumps([job]))
+    paths.ranking().write_text(json.dumps(ranking))
+
+    folder: pathlib.Path = paths.applications_dir() / "Acme_Data_Scientist"
+    folder.mkdir(parents=True)
+    (folder / "job_posting.json").write_text(json.dumps(job))
+    (folder / "requirements.md").write_text(
+        "# Requirements\n\n"
+        "- **How to apply:** portal https://careers.acme.com/jobs/123\n"
+        "- **Deadline:** 2026-12-31\n"
+        "- **Submission format:** single PDF\n"
+    )
+    return paths
 
 
-def test_requirements_fields(env):
-    day(env, "2026-10-12", [1], folders=(1,))
-    folder = env / "applications" / "2026-10-12" / folder_name("Acme GmbH", "Job 1")
-    assert excel.requirements_fields(folder) == {
-        "deadline": "2026-11-01", "submission_format": "separate PDFs; size limit: 10 MB",
-        "apply_url": "https://jobs.acme.example/apply/1"}
-    assert excel.requirements_fields(None)["deadline"] == ""
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_current_row_takes_requirements_and_folder(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    sheets: _excel.SuggestionSheets = _excel.read_workbook(path=tmp_path / "job_suggestions.xlsx")
+    expected: _excel.SuggestionRow = _excel.SuggestionRow(
+        date=datetime.date(2026, 12, 7),
+        rank=1,
+        score=81,
+        company="Acme",
+        position="Data Scientist",
+        posted_at=datetime.date(2026, 12, 7),
+        linkedin_url="https://www.linkedin.com/jobs/view/1/",
+        apply_url="https://careers.acme.com/jobs/123",
+        deadline="2026-12-31",
+        submission_format="single PDF",
+        application_folder="applications/2026-12-07/Acme_Data_Scientist",
+        reasoning="Fits the profile.",
+        job_id="li:1",
+        slot="top",
+    )
+    assert sheets.current == [expected]
+    assert sheets.archive == [expected]
+    assert _excel.ExcelVerifier(paths=paths).verify().errors == []
 
 
-def test_first_write_and_rerun(env):
-    path = env / "job_suggestions.xlsx"
-    day(env, "2026-10-12", [1, 2], folders=(1,))
-    result = excel.update("2026-10-12", path)
-    assert result["ok"], result
-    assert result["backup"] is None and result["archive_after"] == 2
-    wb = load_workbook(path)
-    assert wb.sheetnames == ["Current", "Archive"]
-    current = excel.read_rows(wb["Current"])
-    assert [r["job_id"] for r in current] == ["li:1", "li:2"]
-    assert current[0]["deadline"] == "2026-11-01" and current[0]["apply_url"] == "https://jobs.acme.example/apply/1"
-    assert current[1]["apply_url"] == "https://acme.example/2"
-    assert current[0]["status"] == "suggested"
-    assert any("no application folder" in w for w in result["warnings"])
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_owner_edits_in_archive_are_kept_on_a_new_day(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    old_row: list[str | int | None] = _row(
+        date="2026-12-01", job_id="li:9", status="interview", notes="call Mon"
+    )
+    _write_workbook(path=tmp_path / "job_suggestions.xlsx", current=[], archive=[old_row])
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
 
-    set_owner(path, "Current", "li:1", status="applied", notes="sent via portal")
-    set_owner(path, "Archive", "li:2", notes="ask about remote")
-    result = excel.update("2026-10-12", path)
-    assert result["ok"], result
-    assert result["archive_before"] == result["archive_after"] == 2  # rerun does not duplicate
-    assert result["backup"] and os.path.exists(result["backup"])
-    for sheet in ("Current", "Archive"):
-        by_id = {r["job_id"]: r for r in rows(path, sheet)}
-        assert by_id["li:1"]["status"] == "applied" and by_id["li:1"]["notes"] == "sent via portal"
-        assert by_id["li:2"]["notes"] == "ask about remote"
-    assert result["applied_added"] == [{"company": "Acme GmbH", "position": "Job 1", "date": "2026-10-12",
-                                        "source_file": "job_suggestions.xlsx", "status": "applied"}]
-    excel.update("2026-10-12", path)
-    assert len(json.loads((env / "applied.json").read_text())) == 1  # added only once
-    assert b"\r" not in (env / "applied.json").read_bytes()  # LF, like the committed file
+    _excel.ExcelUpdater(paths=paths).update()
+
+    sheets: _excel.SuggestionSheets = _excel.read_workbook(path=tmp_path / "job_suggestions.xlsx")
+    assert [row.job_id for row in sheets.current] == ["li:1"]
+    assert sheets.archive[0].job_id == "li:9"
+    assert sheets.archive[0].status == "interview"
+    assert sheets.archive[0].notes == "call Mon"
+    assert _excel.ExcelVerifier(paths=paths).verify().errors == []
 
 
-def test_next_day_appends(env):
-    path = env / "job_suggestions.xlsx"
-    day(env, "2026-10-12", [1, 2])
-    excel.update("2026-10-12", path)
-    set_owner(path, "Current", "li:2", status="skipped")  # set in Current, then Current is replaced
-    day(env, "2026-10-13", [3])
-    result = excel.update("2026-10-13", path)
-    assert result["ok"], result
-    assert [r["job_id"] for r in rows(path, "Current")] == ["li:3"]
-    archive = rows(path, "Archive")
-    assert [(r["date"], r["job_id"]) for r in archive] == [
-        ("2026-10-12", "li:1"), ("2026-10-12", "li:2"), ("2026-10-13", "li:3")]
-    assert archive[1]["status"] == "skipped"
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_status_set_in_current_wins_over_archive_default(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    current_row: list[str | int | None] = _row(date="2026-12-07", job_id="li:1", status="Skipped", notes=None)
+    archive_row: list[str | int | None] = _row(
+        date="2026-12-07", job_id="li:1", status="suggested", notes=None
+    )
+    _write_workbook(path=tmp_path / "job_suggestions.xlsx", current=[current_row], archive=[archive_row])
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    result: _excel.UpdateResult = _excel.ExcelUpdater(paths=paths).update()
+
+    sheets: _excel.SuggestionSheets = _excel.read_workbook(path=tmp_path / "job_suggestions.xlsx")
+    assert result.archive_added == 0
+    assert sheets.current[0].status == "skipped"
+    assert sheets.archive[0].status == "skipped"
 
 
-def test_locked_file_and_merge_back(env, monkeypatch):
-    path = env / "job_suggestions.xlsx"
-    day(env, "2026-10-12", [1])
-    excel.update("2026-10-12", path)
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_archive_only_grows_and_the_old_file_is_backed_up(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    first: _paths.Paths = _write_run(root=tmp_path, date="2026-12-06", job_id="li:1")
+    second: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:2")
 
-    real_replace = os.replace
+    _excel.ExcelUpdater(paths=first).update()
+    result: _excel.UpdateResult = _excel.ExcelUpdater(paths=second).update()
 
-    def locked(src, dst):
-        if os.fspath(dst) == os.fspath(path):
-            raise PermissionError("in use")
-        real_replace(src, dst)
-
-    monkeypatch.setattr(excel.os, "replace", locked)
-    day(env, "2026-10-13", [2])
-    result = excel.update("2026-10-13", path)
-    assert result["ok"], result
-    assert result["written_to"] != str(path) and any("locked" in w for w in result["warnings"])
-    fallback = excel.fallback_files(path)
-    assert len(fallback) == 1
-    set_owner(fallback[0], "Archive", "li:2", status="applied")
-
-    monkeypatch.setattr(excel.os, "replace", real_replace)
-    day(env, "2026-10-14", [3])
-    result = excel.update("2026-10-14", path)
-    assert result["ok"], result
-    archive = rows(path, "Archive")
-    assert [r["job_id"] for r in archive] == ["li:1", "li:2", "li:3"]
-    assert archive[1]["status"] == "applied"
-    assert excel.fallback_files(path) == []  # moved to the backup folder
+    sheets: _excel.SuggestionSheets = _excel.read_workbook(path=tmp_path / "job_suggestions.xlsx")
+    assert result.archive_added == 1
+    assert [row.job_id for row in sheets.archive] == ["li:1", "li:2"]
+    assert [row.job_id for row in sheets.current] == ["li:2"]
+    assert len(list((tmp_path / "logs" / "xlsx_backups").glob("*.xlsx"))) == 1
+    assert _excel.ExcelVerifier(paths=second).verify().errors == []
 
 
-def test_verify_detects_problems(env):
-    path = env / "job_suggestions.xlsx"
-    day(env, "2026-10-12", [1, 2], folders=(1,))
-    excel.update("2026-10-12", path)
-    before = excel.snapshot(path)
-    wb = load_workbook(path)
-    wb["Archive"].delete_rows(2)
-    wb["Current"].delete_rows(3)
-    wb.save(path)
-    errors = " ".join(excel.verify(path, "2026-10-12", before)["errors"])
-    assert "Archive shrank" in errors and "Current has" in errors
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_applied_status_is_fed_back_into_applied_json_once(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    old_row: list[str | int | None] = _row(date="2026-12-01", job_id="li:9", status="applied", notes=None)
+    _write_workbook(path=tmp_path / "job_suggestions.xlsx", current=[], archive=[old_row])
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    first: _excel.UpdateResult = _excel.ExcelUpdater(paths=paths).update()
+    second: _excel.UpdateResult = _excel.ExcelUpdater(paths=paths).update()
+
+    expected: _applied.AppliedEntry = _applied.AppliedEntry(
+        company="Oldco",
+        position="Analyst",
+        date=datetime.date(2026, 12, 1),
+        source_file="job_suggestions.xlsx",
+        status="applied",
+        job_id="li:9",
+    )
+    assert first.applied_added == 1
+    assert second.applied_added == 0
+    assert _applied.load_applied(path=tmp_path / "data" / "applied.json") == [expected]
 
 
-def test_csv_copies(env):
-    import csv
-    path = env / "job_suggestions.xlsx"
-    day(env, "2026-10-12", [1, 2], folders=(1,))
-    excel.update("2026-10-12", path)
-    set_owner(path, "Current", "li:2", notes="Gehalt prüfen, \"remote\"")
-    result = excel.update("2026-10-12", path)
-    files = excel.csv_paths(path)
-    assert sorted(result["csv"]) == sorted(str(p) for p in files.values())
-    raw = files["Archive"].read_bytes()
-    assert b"\r" not in raw
-    rows = list(csv.DictReader(raw.decode("utf-8").splitlines()))
-    assert list(rows[0]) == excel.COLUMNS
-    assert [r["job_id"] for r in rows] == ["li:1", "li:2"]
-    assert rows[0]["application_folder"] == f"applications/2026-10-12/{folder_name('Acme GmbH', 'Job 1')} "
-    assert rows[0]["linkedin_url"].endswith("/ ") and not rows[0]["linkedin_url"].endswith("  ")
-    assert rows[1]["application_folder"] == "" and rows[1]["notes"] == "Gehalt prüfen, \"remote\""
-    current = list(csv.DictReader(files["Current"].read_text(encoding="utf-8").splitlines()))
-    assert len(current) == 2 and current[0]["deadline"] == "2026-11-01"
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_locked_workbook_writes_a_fallback_file(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    old_row: list[str | int | None] = _row(date="2026-12-01", job_id="li:9", status="suggested", notes=None)
+    _write_workbook(path=tmp_path / "job_suggestions.xlsx", current=[], archive=[old_row])
+    (tmp_path / "~$job_suggestions.xlsx").write_text("lock")
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    result: _excel.UpdateResult = _excel.ExcelUpdater(paths=paths).update()
+
+    main_sheets: _excel.SuggestionSheets = _excel.read_workbook(path=tmp_path / "job_suggestions.xlsx")
+    fallback_files: list[pathlib.Path] = list(tmp_path.glob("job_suggestions_*.xlsx"))
+    assert result.fallback_file == str(fallback_files[0])
+    assert len(fallback_files) == 1
+    assert [row.job_id for row in main_sheets.archive] == ["li:9"]
+    assert len(result.warnings) == 1
 
 
-def test_apply_url_prefers_specific_employer_link():
-    j = job(1)
-    j.external_apply_url = "https://careers.acme.example/"  # homepage only
-    j.description_source, j.description_url = "company_site", "https://acme.wd3.myworkdayjobs.com/acme/job/Berlin/1"
-    assert excel.best_apply_url("https://www.linkedin.com/jobs/view/1/", j) == j.description_url
-    assert excel.best_apply_url("https://jobs.acme.example/apply/1", j) == "https://jobs.acme.example/apply/1"
-    j.description_source = "linkedin_page"
-    j.external_apply_url = "https://acme.example/jobs/42"
-    assert excel.best_apply_url("", j) == "https://acme.example/jobs/42"
-    j.external_apply_url = None  # Easy Apply / nothing found: the LinkedIn posting
-    assert excel.best_apply_url("", j) == j.url
-    assert not excel.is_specific_url("https://www.acme.example")
-    assert excel.is_specific_url("https://qm.teamme.link/?job=7")
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_fallback_file_is_merged_back_and_moved_to_backups(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    main_row: list[str | int | None] = _row(date="2026-12-01", job_id="li:9", status="suggested", notes=None)
+    fallback_row: list[str | int | None] = _row(date="2026-12-01", job_id="li:9", status="offer", notes="yes")
+    _write_workbook(path=tmp_path / "job_suggestions.xlsx", current=[], archive=[main_row])
+    _write_workbook(
+        path=tmp_path / "job_suggestions_20261202T080000000000.xlsx", current=[], archive=[fallback_row]
+    )
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    sheets: _excel.SuggestionSheets = _excel.read_workbook(path=tmp_path / "job_suggestions.xlsx")
+    assert sheets.archive[0].status == "offer"
+    assert sheets.archive[0].notes == "yes"
+    assert list(tmp_path.glob("job_suggestions_*.xlsx")) == []
+    assert (tmp_path / "logs" / "xlsx_backups" / "job_suggestions_20261202T080000000000.xlsx").exists()
 
 
-def test_clean_url_match_keeps_balanced_parentheses():
-    assert excel.clean_url_match("https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)") == \
-        "https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)"
-    assert excel.clean_url_match("https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)).") == \
-        "https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)"
-    assert excel.clean_url_match("https://example.com/job/1).") == "https://example.com/job/1"
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_owner_column_keeps_its_place_and_content(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    headers: list[str] = [*HEADERS[:16], "priority", *HEADERS[16:]]
+    old_row: list[str | int | None] = _row(date="2026-12-01", job_id="li:9", status="suggested", notes=None)
+    owner_row: list[str | int | None] = [*old_row[:16], "high", *old_row[16:]]
+    assert headers[16] == "priority"
+    _write_workbook(path=tmp_path / "job_suggestions.xlsx", current=[], archive=[owner_row], headers=headers)
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    workbook: openpyxl.Workbook = openpyxl.load_workbook(tmp_path / "job_suggestions.xlsx")
+    archive_values: list[list[str | int | None]] = [
+        list(row) for row in workbook["Archive"].iter_rows(values_only=True)
+    ]
+    current_header: list[str | int | None] = [cell.value for cell in workbook["Current"][1]]
+    assert archive_values[0] == headers
+    assert archive_values[1] == owner_row
+    assert archive_values[2][16] is None
+    assert current_header == headers
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_status_column_has_a_dropdown_of_the_statuses(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    workbook: openpyxl.Workbook = openpyxl.load_workbook(tmp_path / "job_suggestions.xlsx")
+    validations: list[openpyxl.worksheet.datavalidation.DataValidation] = workbook[
+        "Archive"
+    ].data_validations.dataValidation
+    assert len(validations) == 1
+    assert validations[0].formula1 == '"applied,interview,offer,rejected,skipped,suggested"'
+    assert str(validations[0].sqref) == "O2:O1048576"
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_csv_mirrors_use_lf_line_endings(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    current_csv: bytes = (tmp_path / "job_suggestions_current.csv").read_bytes()
+    assert current_csv.count(b"\n") == 2
+    assert b"\r" not in current_csv
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_missing_application_folder_is_a_warning(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+    shutil.rmtree(paths.applications_dir() / "Acme_Data_Scientist")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    assert _excel.ExcelVerifier(paths=paths).verify() == _report.CheckReport(
+        errors=[], warnings=["Current row has no application folder: row.job_id='li:1'"]
+    )
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class UrlCase(typing.NamedTuple):
+    """Docu"""
+
+    markdown: str
+    expected: list[str]
+
+
+url_cases: list[UrlCase] = [
+    UrlCase(
+        markdown="- How to apply: https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)\n",
+        expected=["https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)"],
+    ),
+    UrlCase(
+        markdown="- How to apply: (https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)).\n",
+        expected=["https://jobs.zalando.com/en/jobs/1-Scientist-(all-genders)"],
+    ),
+    UrlCase(
+        markdown="- How to apply: portal (https://example.com/job/1).\n",
+        expected=["https://example.com/job/1"],
+    ),
+]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+@pytest.mark.parametrize("case", url_cases)
+def test_requirements_link_keeps_balanced_parentheses(case: UrlCase) -> None:
+    """Docu"""
+    assert _excel.Requirements.from_markdown(text=case.markdown).links == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class ApplyUrlCase(typing.NamedTuple):
+    """Docu"""
+
+    links: list[str]
+    description: str | None
+    description_source: str | None
+    description_url: str | None
+    external_apply_url: str | None
+    expected: str
+
+
+apply_url_cases: list[ApplyUrlCase] = [
+    ApplyUrlCase(
+        links=["https://www.linkedin.com/jobs/view/1/", "https://jobs.acme.com/123"],
+        description="text",
+        description_source="company_site",
+        description_url="https://acme.com/careers/ds",
+        external_apply_url=None,
+        expected="https://jobs.acme.com/123",
+    ),
+    ApplyUrlCase(
+        links=["https://acme.com/"],
+        description="text",
+        description_source="company_site",
+        description_url="https://acme.com/careers/ds",
+        external_apply_url="https://acme.workday.com/apply/7",
+        expected="https://acme.com/careers/ds",
+    ),
+    ApplyUrlCase(
+        links=[],
+        description="text",
+        description_source="job_board",
+        description_url="https://board.example.com/ds",
+        external_apply_url="https://acme.workday.com/apply/7",
+        expected="https://acme.workday.com/apply/7",
+    ),
+    ApplyUrlCase(
+        links=[],
+        description=None,
+        description_source=None,
+        description_url=None,
+        external_apply_url=None,
+        expected="https://www.linkedin.com/jobs/view/1/",
+    ),
+]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+@pytest.mark.parametrize("case", apply_url_cases)
+def test_apply_url_is_the_first_specific_employer_link(
+    case: ApplyUrlCase, job_factory: typing.Callable[..., _job.Job]
+) -> None:
+    """Docu"""
+    job: _job.Job = job_factory(
+        description=case.description,
+        description_source=case.description_source,
+        description_url=case.description_url,
+        external_apply_url=case.external_apply_url,
+    )
+    requirements: _excel.Requirements = _excel.Requirements(links=case.links)
+
+    assert _excel.build_apply_url(requirements=requirements, job=job) == case.expected

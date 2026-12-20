@@ -12,15 +12,15 @@ file that holds personal data is git-ignored.
 
 | What | Notes |
 |---|---|
-| Windows 10/11 with **WSL** (Ubuntu) | The scripts run in WSL; Python runs on Windows (WSL can't reach Chrome's DevTools port otherwise, see `docs/stage1-orchestrator-login.md`) |
-| **uv** on Windows | `winget install astral-sh.uv`. `scripts/uv.sh` finds it under your Windows home; otherwise set `UV_EXE=/mnt/c/…/uv.exe` (and `WIN_HOME=/mnt/c/Users/<you>` if detection fails) |
-| **Google Chrome** on Windows | Path in `config/settings.toml` → `[chrome] exe` |
-| **TeX Live in WSL** | `sudo apt install texlive-latex-recommended texlive-lang-german texlive-fonts-recommended latexmk poppler-utils` |
-| **Codex CLI** in WSL | `codex` on the `PATH` or at `~/.local/bin/codex`, logged in. The model is set in `scripts/codex.sh` (`CODEX_MODEL`, `CODEX_FALLBACK_MODEL`); change it to a model your account can use |
+| **macOS**, or **Linux / Windows WSL2** | Everything runs natively in the terminal. On Windows everything runs *inside* WSL2, Chrome included (Linux Chrome via WSLg: the DevTools port of a Windows Chrome is not reachable from WSL). On Linux/WSL install `uv`, `google-chrome`, `jq`, `latexmk`, `texlive-lang-german`, `texlive-fonts-recommended` with apt/the installers, and use the Linux paths noted at the top of `config/settings.toml` |
+| **uv** | `brew install uv` |
+| **Google Chrome** | Path in `config/settings.toml` → `[chrome] exe` (default `/Applications/Google Chrome.app/…`) |
+| **MacTeX** | `brew install --cask mactex-no-gui` (provides `latexmk`, `pdflatex`) |
+| **Claude Code CLI** | `claude` on the `PATH`, logged in. Models are set in `scripts/claude.sh` (`CLAUDE_MODEL`, default `opus`; `CLAUDE_FALLBACK_MODEL`, default `sonnet`) |
 | A **LinkedIn** account and a **Gmail** account that receives LinkedIn's job-alert emails | |
 
-Then run once: `scripts/setup.sh` (installs Python 3.13 and the locked dependencies, checks Chrome and TeX).
-Tests: `scripts/uv.sh run pytest`.
+Then run once: `scripts/setup.sh` (installs Python 3.13 and the locked dependencies, checks Chrome, TeX and `claude`).
+Tests: `uv run pytest`.
 
 ## 2. Where to put what
 
@@ -74,13 +74,13 @@ the entry here by itself.
   letter (its company, street, city, job title). `check-letter` rejects new letters that still contain them.
 
 ### 2.5 `config/search.toml` – what to search for
-Edit the search terms (`[arbeitsagentur] queries`, `[linkedin_alerts] keywords`), the target countries and region
-groups, `default_country` (your own country, which LinkedIn leaves out of locations), your language levels
+Edit the search terms (`[arbeitsagentur] queries`; the LinkedIn keyword string lives in the alerts themselves,
+`docs/setup-linkedin-alerts.md`), the target countries and region groups, `default_country` (your own country, which LinkedIn leaves out of locations), your language levels
 (`[languages] owner`, CEFR) and the ranking rules (`[ranking]`). `[filters] exclude_companies` drops companies
 entirely.
 
 ### 2.6 `config/settings.toml` – machine settings
-Check `[chrome] exe` (Chrome path). The bot uses its own Chrome profile under `%LOCALAPPDATA%\BewerbungenBot\`
+Check `[chrome] exe` (Chrome path). The bot uses its own Chrome profile under `~/Library/Application Support/BewerbungenBot/`
 (outside the repo), so your personal Chrome is never touched. The Gmail OAuth client and token are stored there as well.
 
 ## 3. One-time accounts setup
@@ -88,9 +88,9 @@ Check `[chrome] exe` (Chrome path). The bot uses its own Chrome profile under `%
 1. **LinkedIn job alerts:** create one alert per target country with your keyword string, daily, by email
    (`docs/setup-linkedin-alerts.md`).
 2. **Gmail API (read-only):** create a Google Cloud OAuth desktop client, save it as
-   `%LOCALAPPDATA%\BewerbungenBot\gmail_client_secret.json`, then run `scripts/uv.sh run gmail-auth`
+   `~/Library/Application Support/BewerbungenBot/gmail_client_secret.json`, then run `uv run gmail-auth`
    (`docs/setup-gmail-api.md`).
-3. **LinkedIn login in the bot Chrome:** run `scripts/uv.sh run linkedin-session` and log in by hand in the window
+3. **LinkedIn login in the bot Chrome:** run `uv run linkedin-session` and log in by hand in the window
    that opens (once; the session cookie stays in the bot profile). No password is stored.
 
 ## 4. Running

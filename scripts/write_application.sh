@@ -1,73 +1,93 @@
 #!/usr/bin/env bash
-# Stage 4 for one ranked job: folder + template, a fresh writer agent (Codex), compile + check, merged PDF.
-#
-#   scripts/write_application.sh <YYYY-MM-DD> <rank> [run dir]
-#
-# 1. prepare-application  -> applications/<D>/<Company>_<Position>/ (job_posting.json, MotLet_*.tex, documents)
-# 2. writer agent         -> codex exec in that folder (workspace-write: it can only write there), fresh context
-# 3. build_letter.sh      -> latexmk + check-letter; on failure the writer is started again with the errors
-#                            (at most MAX_FIX_ROUNDS times)
-# 4. finish-application   -> Application_<name>_merged.pdf (+ _compressed.pdf if > 5 MB), folder checks
-#
-# Agent logs and JSON results go to the run dir (default logs/runs/manual_<D>). The last line printed is the
-# finish-application JSON. Exit code: 0 ok, 1 letter or folder check failed, 3 agent/setup failure.
+# Stage 4 for one ranked job: prepare-application, a fresh writer agent, build + check-letter
+# (failed checks go back to the same writer session, at most 2 fix rounds), finish-application.
+#   write_application.sh D RANK [RUN_DIR]
+# Run files (RUN_DIR, default logs/runs/manual_D): writer_<rank>.prepare.json, .log (agent answers),
+# .json (writer result), .check_<round>.json, .finish.json.
+# stdout: {"folder", "posting_status", "ok", "errors"}; exit 0 ok, 1 letter/folder check failed,
+# 3 setup or agent failed, 4 posting closed.
 set -uo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+date="$1"
+rank="$2"
+max_fix_rounds=2
+cd "$root" || exit 3
+run_dir="${3:-logs/runs/manual_$date}"
+mkdir -p "$run_dir"
+tag="$(cd "$run_dir" && pwd)/writer_$rank"
+# shellcheck source=scripts/claude.sh
+source scripts/claude.sh
+read_dirs=(--add-dir "$root/data" --add-dir "$root/resources" --add-dir "$root/LaTeX_sample" --add-dir "$root/config")
+if [[ -d Motivation_Letters ]]; then read_dirs+=(--add-dir "$root/Motivation_Letters"); fi
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$ROOT/scripts/codex.sh"
-DAY="${1:?usage: write_application.sh <YYYY-MM-DD> <rank> [run dir]}"
-RANK="${2:?usage: write_application.sh <YYYY-MM-DD> <rank> [run dir]}"
-MAX_FIX_ROUNDS=2
+folder=""
+status="unknown"
+session=""
 
-cd "$ROOT" || exit 3
-RUN_DIR="${3:-logs/runs/manual_$DAY}"
-mkdir -p "$RUN_DIR"
-# absolute, so it works from the application folder (codex --cd) and with an absolute run dir argument
-RUN_DIR="$(realpath "$RUN_DIR")"
-TAG="$RUN_DIR/writer_$RANK"
-
-# Windows Python prints CRLF line endings
-prep="$(scripts/uv.sh run --quiet prepare-application --date "$DAY" --rank "$RANK" | tr -d '\r')" ||
-    { echo "$prep" >&2; exit 3; }
-echo "$prep" > "$TAG.prepare.json"
-FOLDER="$(sed -n 's/^  "folder": "\(.*\)",$/\1/p' <<< "$prep")"
-[[ -n "$FOLDER" && -d "$FOLDER" ]] || { echo "prepare-application gave no folder: $prep" >&2; exit 3; }
-echo "application folder: $FOLDER" >&2
-
-run_writer() {  # $1 = round, $2 = check output of the previous round (empty in round 0)
-    {
-        cat orchestrator/writer_prompt.md
-        printf '\n# This application\n\n- Folder: %s\n- Date: %s, rank %s\n' "$FOLDER" "$DAY" "$RANK"
-        if [[ -n "$2" ]]; then
-            printf '\n# Fix round %s\n\nThe compiled letter failed the automatic check. Fix every error below in the .tex file\n' "$1"
-            printf '(and anything else you notice), keep everything that was fine, and give the final JSON again.\n\n```\n%s\n```\n' "$2"
-        fi
-    } | codex_exec "$TAG.log" \
-        --cd "$ROOT/$FOLDER" \
-        `# The writer may only write inside the application folder; it reads profile/template from the repo.` \
-        --sandbox workspace-write \
-        `# Web search: employer address / application instructions (company name + title only).` \
-        -c 'web_search="live"' \
-        --output-schema "$ROOT/orchestrator/writer.schema.json" \
-        -o "$TAG.json" \
-        -
+summary() {  # ok errors_json exit_code
+    jq -n --arg folder "$folder" --arg status "$status" --argjson ok "$1" --argjson errors "$2" \
+        '{folder: $folder, posting_status: $status, ok: $ok, errors: $errors}'
+    exit "$3"
 }
 
-check=""
-for ((round = 0; round <= MAX_FIX_ROUNDS; round++)); do
-    echo "writer round $round" >&2
-    run_writer "$round" "$check" || { echo "codex exec failed (log: $TAG.log)" >&2; exit 3; }
-    check="$(scripts/build_letter.sh "$FOLDER" 2>&1)"
-    status=$?
-    echo "$check" > "$TAG.check_$round.json"
-    ((status == 0)) && break
-    echo "letter check failed (round $round)" >&2
-done
-if ((status != 0)); then
-    echo "$check"
-    exit 1
-fi
+errors_of() {
+    jq -ce '.errors' <<<"$1" 2>/dev/null || echo '["the tool crashed, see stderr"]'
+}
 
-# Windows Python needs a Windows path for files outside the repo (e.g. a run dir under /tmp)
-scripts/uv.sh run --quiet finish-application "$FOLDER" --writer-json "$(wslpath -w "$TAG.json")" | tee "$TAG.finish.json"
-exit "${PIPESTATUS[0]}"
+run_writer() {  # [--resume ID] prompt
+    (cd "$folder" && claude_run --output-format json --json-schema "$schema" "${read_dirs[@]}" \
+        --allowedTools Read Write Edit WebFetch WebSearch 'Bash(cp:*)' \
+        --permission-mode acceptEdits "$@") | tee -a "$tag.log"
+}
+
+read_answer() {  # sets session and status; fails if the agent gave no structured answer
+    session="$(jq -r '.session_id // empty' <<<"$answer" 2>/dev/null)"
+    status="$(jq -r '.structured_output.posting_status // empty' <<<"$answer" 2>/dev/null)"
+    jq -r '.structured_output.notes // .result // empty' <<<"$answer" >&2 2>/dev/null
+    if [[ -z "$status" ]]; then
+        status="unknown"
+        summary false "[\"the writer agent gave no structured answer, see $tag.log\"]" 3
+    fi
+    jq '.structured_output' <<<"$answer" > "$tag.json"
+    if [[ "$status" == "closed" ]]; then
+        summary false '["the posting is closed"]' 4
+    fi
+}
+
+if ! prepared="$(uv run prepare-application --date "$date" --rank "$rank")"; then
+    summary false '["prepare-application failed, see stderr"]' 3
+fi
+echo "$prepared" > "$tag.prepare.json"
+folder="$(jq -r .folder <<<"$prepared")"
+schema="$(uv run python -c 'import json, bot.model._writer as w; print(json.dumps(w.WriterResult.model_json_schema()))')"
+prompt="$(cat orchestrator/writer_prompt.md)
+
+## This application
+
+- Repository root: $root
+- Application folder (your working directory): $folder
+- Letter: $(jq -r .tex <<<"$prepared")
+- Ranking entry: $(jq -c .ranked_job <<<"$prepared")"
+
+answer="$(run_writer "$prompt")"
+read_answer
+
+for ((round = 0; ; round++)); do
+    check="$(scripts/build_letter.sh "$folder")"
+    build_status=$?
+    echo "$check" > "$tag.check_$round.json"
+    ((build_status == 0)) && break
+    if ((round >= max_fix_rounds)); then
+        summary false "$(errors_of "$check")" 1
+    fi
+    answer="$(run_writer --resume "$session" "The letter was compiled and check-letter failed (fix round $((round + 1)) of $max_fix_rounds). Fix the .tex (or requirements.md) so that every error below disappears, change nothing else, then answer again with the JSON result.
+
+$check")"
+    read_answer
+done
+
+finish="$(uv run finish-application --folder "$folder" --writer-json "$tag.json")"
+finish_status=$?
+echo "$finish" > "$tag.finish.json"
+((finish_status == 0)) && summary true '[]' 0
+summary false "$(errors_of "$finish")" 1

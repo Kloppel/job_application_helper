@@ -1,125 +1,59 @@
+% brownletter: application letter with the sender in header and footer.
+% Replace the fictional sender in \departmenthead and \departmentfoot with your details. Change nothing else.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesClass{brownletter}
-\RequirePackage{graphicx}
-\RequirePackage{epstopdf}
-\RequirePackage{epsfig}
-\RequirePackage{ifthen}
-\DeclareGraphicsExtensions{.eps}
-
+\ProvidesClass{brownletter}[2026/12/07 application letter]
 \DeclareOption*{\PassOptionsToClass{\CurrentOption}{letter}}
-\ProcessOptions
-\LoadClass[letterpaper]{letter} % we always use letter paper
+\ProcessOptions\relax
+\LoadClass{letter}
+
+\RequirePackage[top=35mm,bottom=30mm,left=25mm,right=25mm,headheight=30pt,footskip=15mm]{geometry}
+\RequirePackage{fancyhdr}
+\RequirePackage{xcolor}
+\definecolor{brown}{RGB}{110,70,40}
+
+% ---------------------------------------------------------------- sender block
+\newcommand{\departmenthead}{%
+  {\color{brown}\Large\textbf{Alex Example}}\\[2pt]
+  {\small Examplestreet 7 \textbullet{} 10115 Exampletown \textbullet{} alex.example@example.org \textbullet{} +49 30 0000000}%
+}
+\newcommand{\departmentfoot}{%
+  {\color{brown}\footnotesize Alex Example \textbullet{} Examplestreet 7, 10115 Exampletown \textbullet{}
+  alex.example@example.org \textbullet{} +49 30 0000000}%
+}
+% -----------------------------------------------------------------------------
+
+\fancypagestyle{firstpage}{%
+  \fancyhf{}%
+  \renewcommand{\headrulewidth}{0.4pt}%
+  \fancyhead[L]{\departmenthead}%
+  \fancyfoot[C]{\departmentfoot}%
+}
+\fancypagestyle{headings}{%
+  \fancyhf{}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \fancyhead[R]{\small\thepage}%
+  \fancyfoot[C]{\departmentfoot}%
+}
+\pagestyle{headings}
 
 \newcommand{\subjectname}{Subject}
-\newcommand{\@subject}{}
-\newcommand{\subject}[1]{\renewcommand{\@subject}{\subjectname: #1}}
+\def\@subject{}
+\newcommand{\subject}[1]{\def\@subject{#1}}
 
-\newboolean{logofound}
-\IfFileExists{brownlogo.jpg}
-    {\setboolean{logofound}{true}}
-    {\setboolean{logofound}{false}}
+\setlength{\parskip}{0.6em}
+\setlength{\parindent}{0pt}
 
-\setlength{\textwidth}{6.875in}
-\setlength{\textheight}{7.0in}
-\setlength{\topskip}{0.0in}
-\setlength{\footskip}{1.0in}
-\setlength{\oddsidemargin}{-0.25in}
-\setlength{\evensidemargin}{-0.25in}
-\setlength{\topmargin}{-0.875in}
-
-\DeclareFixedFont{\xcmrbn}{OT1}{cmr}{b}{n}{10}
-\DeclareFixedFont{\xcmrmn}{OT1}{cmr}{m}{n}{10}
-\DeclareFixedFont{\ixcmrmn}{OT1}{cmr}{m}{n}{9}
-
-\newsavebox{\departmenthead}
-\newsavebox{\departmentfoot}
-\newsavebox{\emptyfoot}
-
-\sbox{\departmenthead}{
-    \begin{tabular*}{\textwidth}
-                    {@{}l@{\extracolsep{0.0in}}|@{\extracolsep{0.125in}}l@{}}
-    \parbox{4.625in}{\raggedright
-        \ifthenelse{\boolean{logofound}}
-           {\epsfig{file=brownlogo.jpg, height=1.0in, width=2.0in}}
-           {\parbox[t][1.0in][t]{2.0in}{\hfill} 
-            \ClassWarning{brownletter}{brownlogo.jpg COULD NOT BE FOUND!}}
-    } &
-    % >>> Sender block: replace with your own name, address, email and phone <<<
-    \parbox[t][1.0in]{3.125in}{{\xcmrbn M.Sc. Alex Example}\\
-                            {\ixcmrmn Example Street 1, 12345 Example City}\\
-                               {\ixcmrmn alex@example.com}\\
-                               {\ixcmrmn +49 123 456 789}}\\
-    \end{tabular*}
+\renewcommand{\opening}[1]{%
+  \thispagestyle{firstpage}%
+  {\raggedright\toname\\\toaddress\par}%
+  \vspace{1.5em}%
+  {\raggedleft\@date\par}%
+  \vspace{1em}%
+  \ifx\@subject\@empty\else{\textbf{\subjectname: \@subject}\par}\vspace{1em}\fi
+  #1\par\nobreak
 }
 
-\savebox{\departmentfoot}[\textwidth][c]{\ixcmrmn
-    % >>> Footer: same sender details in one line <<<
-    Alex Example
-    ~Example Street 1
-    ~12345 Example City
-    ~alex@example.com
-    ~+49123456789
-}
-
-\savebox{\emptyfoot}[\textwidth][c]{\ixcmrmn
-    \hspace*{\textwidth}
-}
-
-% header and footer should be placed only on the first page
-\renewcommand{\ps@firstpage}{
-    \setlength{\headheight}{1.375in}
-    \setlength{\headsep}{1.0in}
-    \renewcommand{\@oddhead}{\usebox{\departmenthead}}
-    \renewcommand{\@oddfoot}{\usebox{\departmentfoot}}
-    \renewcommand{\@evenhead}{}
-    \renewcommand{\@evenfoot}{}
-}
-
-\renewcommand{\ps@empty}{
-    \setlength{\headheight}{1.375in}
-    \setlength{\headsep}{0.5in}
-    \renewcommand{\@oddhead}{}
-    \renewcommand{\@oddfoot}{\usebox{\emptyfoot}}
-    \renewcommand{\@evenhead}{}
-    \renewcommand{\@evenfoot}{\usebox{\emptyfoot}}
-}
-
-\providecommand{\@evenhead}{}
-\providecommand{\@oddhead}{}
-\providecommand{\@evenfoot}{}
-\providecommand{\@oddfoot}{}
-
-\pagestyle{empty}
-
-% we add the subject command to the opening
-\renewcommand{\opening}[1]{\thispagestyle{firstpage}%
-    \ifx\@empty\fromaddress
-        {\raggedleft\@date\par}%
-    \else  % home address
-        {\raggedleft
-            \begin{tabular}{l@{}}\ignorespaces
-            \fromaddress \\ *[1\parskip]%
-            \@date 
-            \end{tabular}\par
-        }%
-     \fi
-     \vspace{1\parskip}%
-     {\raggedright \toname \\ \toaddress \par}%
-     \vspace{1\parskip}%
-     \ifthenelse{\equal{\@subject}{}}{}{\@subject\par}
-     \vspace{1\parskip}%
-     #1\par\nobreak
-}
-
-% we push closing to the right
-\renewcommand{\closing}[1]{\par\nobreak\vspace{\parskip}%
-    \stopbreaks
-    \noindent
-    \hspace*{0.6\textwidth}\parbox{0.4\textwidth}{\raggedright
-    \ignorespaces #1\\[4\medskipamount]%
-    \ifx\@empty\fromsig
-        \fromname
-    \else \fromsig 
-    \fi\strut}%
-    \par
+\renewcommand{\closing}[1]{%
+  \par\nobreak\vspace{1em}%
+  {\raggedright #1\\[3em]\fromsig\par}%
 }

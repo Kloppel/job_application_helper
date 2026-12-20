@@ -1,36 +1,33 @@
-# Settings for the pipeline tools. Paths are Windows paths (all Python runs on Windows).
-# %VAR% environment variables are expanded.
+# Machine settings (macOS defaults). Paths may start with "~".
+# Linux / Windows WSL2: exe = "/usr/bin/google-chrome", and "~/.local/share/BewerbungenBot/..." instead of
+# "~/Library/Application Support/BewerbungenBot/..." in profile_dir, client_secret and token.
 
 [chrome]
-exe = 'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe'
-# Dedicated bot profile, outside the repo (holds the LinkedIn session cookie).
-profile_dir = '%LOCALAPPDATA%\BewerbungenBot\ChromeProfile'
-# DevTools port of the bot Chrome; bound to 127.0.0.1 only.
-cdp_port = 9333
-startup_timeout_s = 20
+exe = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+# Dedicated bot profile outside the repo: Chrome >= 136 refuses automation of the default profile.
+profile_dir = "~/Library/Application Support/BewerbungenBot/ChromeProfile"
+port = 9333
+login_timeout_s = 300
+page_timeout_s = 30
 
 [linkedin]
-start_url = "https://www.linkedin.com/feed/"
-login_url = "https://www.linkedin.com/login"
-# How long to wait for the owner to log in by hand.
-login_timeout_s = 300
-poll_interval_s = 3
-
-[paths]
-runs_dir = "logs/runs"
+# Pause between two LinkedIn postings: pause_scale_s * Beta(pause_alpha, pause_beta), median ~16 s.
+pause_scale_s = 120.0
+pause_alpha = 1.2
+pause_beta = 6.0
 
 [gmail]
-# OAuth desktop client from Google Cloud (see docs/setup-gmail-api.md) and the saved token.
-client_secret = '%LOCALAPPDATA%\BewerbungenBot\gmail_client_secret.json'
-token = '%LOCALAPPDATA%\BewerbungenBot\gmail_token.json'
+client_secret = "~/Library/Application Support/BewerbungenBot/gmail_client_secret.json"
+token = "~/Library/Application Support/BewerbungenBot/gmail_token.json"
 
 [application]
-# Documents copied from resources/ into every application folder, in merge order (letter first, then these).
-# The first one must be your CV and its file name must start with "CV".
+# Copied into every application folder in this order, after the letter. The CV comes first.
 default_documents = ["CV.pdf", "Degree_Certificate.pdf", "Reference_Letter.pdf"]
-# File-name prefixes in resources/ that must never be attached automatically (e.g. a reference letter addressed
-# to one specific employer). finish-application fails if one of them ends up in a merged application.
+# File-name prefixes in resources/ that are never attached without the owner's approval; finish-application fails
+# if a writer document starts with one of them.
 never_attach = []
-# Distinctive words of your example letter LaTeX_sample/main.tex (company, city, street, job title). A new letter
-# that still contains one of them fails check-letter ("template leftover"). Update this when you replace main.tex.
-template_leftovers = ["Example Corp", "Musterstadt", "Musterstrasse", "Senior Example Analyst"]
+# Distinctive words of LaTeX_sample/main.tex (company, street, city, job title); check-letter rejects them.
+template_leftovers = ["Example Corp", "Samplestreet", "Sampletown", "Senior Example Engineer"]
+max_merged_mb = 5.0
+min_words = 380
+max_pages = 2

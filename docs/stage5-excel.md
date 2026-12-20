@@ -1,53 +1,50 @@
 # Stage 5 – Excel suggestion list
 
-`scripts/uv.sh run update-excel --date D` writes the ranked jobs of `data/jobs/D/ranking.json` into
-`job_suggestions.xlsx` (repo root, git-ignored). The orchestrator runs it as stage `excel` after the letters.
-`scripts/uv.sh run verify-excel --date D` re-checks the file without changing it.
+`uv run update-excel --date D` writes `job_suggestions.xlsx`; `uv run verify-excel --date D` checks it.
+Code: `src/bot/core/_excel.py`.
 
-## Sheets
+## Sheets and columns
 
-| Sheet | Content |
-|---|---|
-| `Current` | today's ranked jobs, replaced on every run |
-| `Archive` | every suggestion of every run; rows are only appended, never deleted or reordered. A rerun on the same day refreshes its own rows instead of adding them twice |
+- `Current`: the ranked jobs of `data/jobs/D/ranking.json`, rewritten on every run.
+- `Archive`: every suggestion of every run. Rows are only added or refreshed, never deleted or reordered.
+- Columns (derived from `SuggestionRow`): `date, rank, score, company, position, location, workplace_type,
+  posted_at, linkedin_url, apply_url, deadline, submission_format, application_folder, reasoning, status, notes,
+  job_id, slot`. Row key: `date` + `job_id`.
+- `application_folder` is the folder path relative to the repo, with a hyperlink. The folder is found by the
+  `job_id` in its `job_posting.json`; empty if the letter for that job failed.
+- Columns you add yourself are left alone: they keep their place and their cells (matched by row key). A column
+  you add to one sheet also appears, empty, in the other. Deleted pipeline columns come back at the end.
 
-Columns: `date, rank, score, company, position, location, workplace_type, posted_at, linkedin_url, apply_url, deadline,
-submission_format, application_folder, reasoning, status, notes, job_id, slot`.
-`slot` says why a job is in the list: `top` (best 10), `rnd` (added for the R&D minimum) or `region` (added so every
-region group has a job). `apply_url` is the most direct employer link known (see AGENTS.md Stage 5).
+## Values from `requirements.md`
 
-- Row key: `date` + `job_id`. Don't change these two cells.
-- `application_folder` links to `applications/D/<Company>_<Position>/` (relative link, so the folder opens from Excel);
-  "(no application folder)" if the letter for that job failed.
-- `apply_url`, `deadline`, `submission_format` come from the `How to apply`, `Deadline` and `Format` lines of the
-  folder's `requirements.md`; without a folder, `apply_url` is the posting's apply link.
-
-## CSV copies
-
-Every run also writes both sheets as plain CSV next to the workbook, for VS Code or any text editor:
-`job_suggestions_current.csv` and `job_suggestions_archive.csv` (UTF-8, comma-separated, LF line endings,
-`application_folder` as the relative folder path). They are read-only mirrors: they are overwritten on every run,
-so edit `status`/`notes` in the `.xlsx` only.
+Bullet lines `- Key: value` (bold keys allowed) are read:
+- `deadline`: the first bullet whose key contains "deadline".
+- `submission_format`: the first bullet whose key contains "submission" or "format".
+- `apply_url`: the first specific employer link (not linkedin.com, not a bare homepage) of: the URLs in the bullet
+  lines (parentheses inside a URL are kept, an unbalanced closing one is cut), the `description_url` of a `company_site` description, `external_apply_url`. Without one: the posting URL
+  (LinkedIn for Easy Apply, else the Arbeitsagentur page).
 
 ## Owner columns
 
-`status` (dropdown: `suggested / applied / rejected / interview / offer / skipped`) and `notes` are yours. Edit them in
-either sheet. The pipeline never overwrites them; if you changed a row in `Current`, that value is copied into `Archive`
-on the next run (before `Current` is replaced). Columns you add yourself are left alone.
+`status` (dropdown in both sheets: `suggested / applied / rejected / interview / offer / skipped`; case-insensitive,
+empty = `suggested`) and
+`notes` belong to the owner. A value set in one place wins over the default in the other: `Current` over
+`Archive`, a newer file over an older one. The default never erases a value the owner set (so a status cannot be
+reset to `suggested` through the sheet).
+Every `Archive` row with `applied`, `interview`, `offer` or `rejected` goes into `data/applied.json` (once per
+`job_id`; a later status change updates the entry).
 
-Rows with `applied`, `interview`, `offer` or `rejected` are added to `data/applied.json` once
-(`source_file: "job_suggestions.xlsx"`), so the ranking won't suggest the same job again.
+## Files
 
-## Backups and a locked file
+- Before a rewrite: copy to `logs/xlsx_backups/<timestamp>.xlsx`.
+- File open in Excel (`~$job_suggestions.xlsx` exists, or the save fails): write `job_suggestions_<timestamp>.xlsx`
+  and warn. The next run merges every such file (newest wins) and moves it to `logs/xlsx_backups/`.
+- Every run also writes `job_suggestions_current.csv` and `job_suggestions_archive.csv` (read-only mirrors, UTF-8,
+  LF line endings, same columns as the sheets).
 
-- Before every write the previous file is copied to `logs/xlsx_backups/<timestamp>.xlsx`.
-- If the file is open in Excel, the run writes `job_suggestions_<timestamp>.xlsx` instead and reports a warning. Close
-  Excel; the next run merges that file (its new Archive rows and your status/notes) back into `job_suggestions.xlsx`
-  and moves it to the backup folder.
+## `verify-excel`
 
-## Checks (AGENTS.md §6)
-
-After writing, `update-excel` checks: `Current` = the ranked jobs in rank order, Archive did not shrink and kept the
-order of old rows, owner values unchanged, no duplicate Archive rows, valid statuses, every folder link points to an
-existing folder. Output: `{ok, file, written_to, backup, current_rows, archive_before, archive_after, applied_added,
-errors, warnings}`; exit code 1 if a check failed.
+Checks the newest workbook (main file or fallback): `Current` holds exactly the ranked jobs of `D`, each in
+`Archive`; a folder link must point to an existing folder (a row without a folder is a warning); compared with the newest backup, `Archive` lost no row and the owner
+columns are as the merge rule says. Limit: a fallback file merged in the same run can make the owner-column check
+report a change that is in fact the newer value.
