@@ -4,6 +4,7 @@ import datetime
 import pathlib
 import typing
 
+import pydantic
 import pytest
 
 from bot.common import _config, _paths, _vocabulary
@@ -23,6 +24,7 @@ def _build_search() -> _config.SearchConfig:
                 "default_country": "DE",
                 "groups": {"DACH": ["DE"], "Nordics": ["SE"]},
             },
+            "location": {"place": "Berlin", "radius_km": 50},
             "arbeitsagentur": {
                 "queries": ["Data Scientist"],
                 "page_size": 100,
@@ -62,11 +64,21 @@ def _build_search() -> _config.SearchConfig:
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+BERLIN_FIT: _ranking.LocationFit = _ranking.LocationFit(
+    kind=_vocabulary.LocationFitKind.in_area, evidence="Berlin"
+)
+
+
 def _build_scored(
-    *, job_id: str, score: int, is_rnd: bool = False, region_group: str = "DACH"
+    *,
+    job_id: str,
+    score: int,
+    is_rnd: bool = False,
+    region_group: str = "DACH",
+    location_fit: _ranking.LocationFit | None = BERLIN_FIT,
 ) -> _ranking.ScoredJob:
     """Docu"""
-    out: _ranking.ScoredJob = _ranking.ScoredJob(
+    scored_job: _ranking.ScoredJob = _ranking.ScoredJob(
         job_id=job_id,
         score=score,
         is_rnd=is_rnd,
@@ -76,7 +88,12 @@ def _build_scored(
         reasoning="Fits the profile.",
         matching_points=["Python"],
         gaps=[],
+        location_fit=location_fit,
     )
+    if location_fit is None:
+        return scored_job
+
+    out: _ranking.AgentScoredJob = _ranking.AgentScoredJob.model_validate(scored_job.model_dump())
     return out
 
 
@@ -212,7 +229,12 @@ def _build_dropping_ranking(
             ranked_job_factory(job_id="li:b", score=80, rank=2, slot="top"),
             ranked_job_factory(job_id="li:c", score=65, is_rnd=True, rank=3, slot="rnd"),
         ],
-        reserve=[_build_scored(job_id="li:e", score=70), _build_scored(job_id="li:f", score=61, is_rnd=True)],
+        reserve=[
+            _ranking.ScoredJob.model_validate(_build_scored(job_id="li:e", score=70).model_dump()),
+            _ranking.ScoredJob.model_validate(
+                _build_scored(job_id="li:f", score=61, is_rnd=True).model_dump()
+            ),
+        ],
         excluded=[],
         warnings=[],
     )
@@ -554,40 +576,6 @@ def test_region_group_comes_from_the_job_country_not_from_the_agent(
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-def test_job_without_country_has_no_region_group_and_fills_no_region_slot(
-    job_factory: typing.Callable[..., _job.Job],
-) -> None:
-    """Docu"""
-    jobs: list[_job.Job] = [
-        job_factory(job_id="li:a", country="DE"),
-        job_factory(job_id="li:b", country="DE"),
-        job_factory(job_id="li:rnd", country="DE"),
-        job_factory(job_id="li:x"),
-    ]
-    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
-        top=[_build_scored(job_id="li:a", score=90), _build_scored(job_id="li:b", score=80)],
-        reserve=[
-            _build_scored(job_id="li:rnd", score=70, is_rnd=True),
-            _build_scored(job_id="li:x", score=65, region_group="Nordics"),
-        ],
-        excluded=[],
-    )
-    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
-    assert rules.search.region.default_country == "DE"
-
-    ranking: _ranking.Ranking = rules.build_ranking(
-        agent_ranking=agent_ranking, kept=[], with_availability=True
-    )
-    assert [f"{x.job_id} {x.slot} {x.region_group}" for x in ranking.selected] == [
-        "li:a top DACH",
-        "li:b top DACH",
-        "li:rnd rnd DACH",
-    ]
-    assert [f"{x.job_id} {x.region_group}" for x in ranking.reserve] == ["li:x None"]
-    assert ranking.warnings == ["region group Nordics has no valid posting with score >= 60"]
-
-
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 def test_drop_without_reserve_moves_later_ranks_up(
     ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
 ) -> None:
@@ -663,6 +651,10 @@ default_country = "DE"
 [region.groups]
 DACH = ["DE"]
 
+[location]
+place = "Berlin"
+radius_km = 50
+
 [arbeitsagentur]
 queries = ["Data Scientist"]
 page_size = 100
@@ -731,3 +723,192 @@ def test_configure_from_paths_reads_the_selection_of_an_earlier_day(
         "li:c": datetime.date(2026, 12, 6),
     }
     assert [x.job_id for x in rules.earlier_jobs] == ["li:a"]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class LocationCase(typing.NamedTuple):
+    """Docu"""
+
+    location: str
+    country: str | None
+    description: str | None
+    location_fit: _ranking.LocationFit | None
+    expected: list[str]
+
+
+location_cases: list[LocationCase] = [
+    LocationCase(
+        location="Berlin",
+        country="DE",
+        description=None,
+        location_fit=_ranking.LocationFit(kind=_vocabulary.LocationFitKind.in_area, evidence="Berlin"),
+        expected=[],
+    ),
+    LocationCase(
+        location="Ebersdorf bei Coburg",
+        country="DE",
+        description="Vollzeit vor Ort in unserem Werk.",
+        location_fit=_ranking.LocationFit(kind=_vocabulary.LocationFitKind.in_area, evidence="Berlin"),
+        expected=[
+            "rank 1 (li:a): location"
+            " (location_fit quote is not in the job's location or description: 'Berlin')"
+        ],
+    ),
+    LocationCase(
+        location="Ebersdorf bei Coburg",
+        country="DE",
+        description="Die Stelle ist zu 100 %\n remote aus ganz Deutschland möglich.",
+        location_fit=_ranking.LocationFit(
+            kind=_vocabulary.LocationFitKind.full_remote,
+            evidence="Die Stelle ist zu 100 % remote aus ganz Deutschland möglich.",
+        ),
+        expected=[],
+    ),
+    LocationCase(
+        location="Ebersdorf bei Coburg",
+        country="DE",
+        description=None,
+        location_fit=None,
+        expected=["rank 1 (li:a): location (no location_fit)"],
+    ),
+    LocationCase(
+        location="Wien",
+        country="AT",
+        description=None,
+        location_fit=_ranking.LocationFit(kind=_vocabulary.LocationFitKind.in_area, evidence="Wien"),
+        expected=["rank 1 (li:a): location (country AT is not in [region] countries)"],
+    ),
+    LocationCase(
+        location="Remote",
+        country=None,
+        description=None,
+        location_fit=_ranking.LocationFit(kind=_vocabulary.LocationFitKind.full_remote, evidence="Remote"),
+        expected=["rank 1 (li:a): location (country None is not in [region] countries)"],
+    ),
+]
+
+
+@pytest.mark.parametrize("case", location_cases)
+def test_verify_takes_only_jobs_in_the_area_or_quoted_full_remote_in_a_region_country(
+    case: LocationCase,
+    job_factory: typing.Callable[..., _job.Job],
+    ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
+) -> None:
+    """Docu"""
+    description_source: str | None = "linkedin_page" if case.description else None
+    job: _job.Job = job_factory(
+        job_id="li:a",
+        location=case.location,
+        country=case.country,
+        description=case.description,
+        description_source=description_source,
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=[job])
+    assert "AT" not in rules.search.region.countries
+    region_group: str | None = "DACH" if case.country == "DE" else None
+    ranked_job: _ranking.RankedJob = ranked_job_factory(
+        job_id="li:a", region_group=region_group, location_fit=case.location_fit
+    )
+    ranking: _ranking.Ranking = _ranking.Ranking(
+        date=RUN_DATE, selected=[ranked_job], reserve=[], excluded=[], warnings=[]
+    )
+
+    report: _report.CheckReport = rules.verify(ranking=ranking)
+    assert report.errors == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_verify_flags_a_reserve_job_without_location_fit(
+    job_factory: typing.Callable[..., _job.Job], ranked_job_factory: typing.Callable[..., _ranking.RankedJob]
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:a", country="DE"),
+        job_factory(job_id="li:b", country="DE"),
+        job_factory(job_id="li:r", country="DE"),
+    ]
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+    reserve_job: _ranking.ScoredJob = _build_scored(job_id="li:r", score=61, location_fit=None)
+    ranking: _ranking.Ranking = _ranking.Ranking(
+        date=RUN_DATE,
+        selected=[
+            ranked_job_factory(job_id="li:a", score=90, rank=1, slot="top"),
+            ranked_job_factory(job_id="li:b", score=80, rank=2, slot="top"),
+        ],
+        reserve=[reserve_job],
+        excluded=[],
+        warnings=[],
+    )
+
+    report: _report.CheckReport = rules.verify(ranking=ranking)
+    assert report.errors == ["reserve li:r: location (no location_fit)"]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_select_excludes_a_job_outside_the_area_and_promotes_the_reserve(
+    job_factory: typing.Callable[..., _job.Job],
+) -> None:
+    """Docu"""
+    jobs: list[_job.Job] = [
+        job_factory(job_id="li:far", location="Ebersdorf bei Coburg", country="DE"),
+        job_factory(job_id="li:a", country="DE"),
+        job_factory(job_id="li:r", country="DE"),
+    ]
+    agent_ranking: _ranking.AgentRanking = _ranking.AgentRanking(
+        top=[_build_scored(job_id="li:far", score=95), _build_scored(job_id="li:a", score=90)],
+        reserve=[_build_scored(job_id="li:r", score=70)],
+        excluded=[],
+    )
+    rules: ranking_core.RankingRules = _build_rules(jobs=jobs)
+
+    ranking: _ranking.Ranking = rules.build_ranking(
+        agent_ranking=agent_ranking, kept=[], with_availability=False
+    )
+    assert _describe(ranked_jobs=ranking.selected) == ["li:a 1 top", "li:r 2 top"]
+    assert [f"{x.job_id} {x.reason}: {x.evidence}" for x in ranking.excluded] == [
+        "li:far location: location_fit quote is not in the job's location or description: 'Berlin'"
+    ]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# A ranking.json written before the location rule: no location_fit in selected and reserve.
+OLD_RANKING_JSON: str = """{
+  "date": "2026-12-06",
+  "selected": [{"job_id": "li:a", "score": 80, "is_rnd": false, "region_group": "DACH",
+                "letter_language": "en", "language_requirements": [], "reasoning": "Fits.",
+                "matching_points": [], "gaps": [], "rank": 1, "slot": "top"}],
+  "reserve": [{"job_id": "li:e", "score": 70, "is_rnd": false, "region_group": "DACH",
+               "letter_language": "en", "language_requirements": [], "reasoning": "Fits.",
+               "matching_points": [], "gaps": []}],
+  "excluded": [],
+  "warnings": []
+}"""
+
+
+def test_configure_from_paths_reads_an_earlier_ranking_without_location_fit(
+    tmp_path: pathlib.Path, job_factory: typing.Callable[..., _job.Job]
+) -> None:
+    """Docu"""
+    paths: _paths.Paths = _paths.Paths(root=tmp_path, date=RUN_DATE)
+    paths.search_toml().parent.mkdir(parents=True)
+    paths.search_toml().write_text(SEARCH_TOML)
+    _job.save_jobs(path=paths.raw_jobs(), jobs=[job_factory(job_id="li:new", country="DE")])
+    earlier: _paths.Paths = _paths.Paths(root=tmp_path, date=datetime.date(2026, 12, 6))
+    _job.save_jobs(path=earlier.raw_jobs(), jobs=[job_factory(job_id="li:a", country="DE")])
+    earlier.ranking().write_text(OLD_RANKING_JSON)
+
+    rules: ranking_core.RankingRules = ranking_core.RankingRules.configure_from_paths(paths=paths)
+    assert rules.earlier_suggestions == {"li:a": datetime.date(2026, 12, 6)}
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_agent_ranking_rejects_a_top_job_without_location_fit() -> None:
+    """Docu"""
+    scored_job: _ranking.ScoredJob = _build_scored(job_id="li:a", score=90, location_fit=None)
+    assert scored_job.location_fit is None
+
+    with pytest.raises(pydantic.ValidationError) as exc_info:
+        _ranking.AgentRanking.model_validate(
+            {"top": [scored_job.model_dump()], "reserve": [], "excluded": []}
+        )
+    assert "location_fit" in str(exc_info.value)

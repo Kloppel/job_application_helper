@@ -1,16 +1,20 @@
 # What to search for, and the ranking rules.
 
 [region]
-# Target countries. merge-jobs drops jobs with a known country elsewhere.
-countries = ["DE", "AT", "CH", "NL", "BE", "LU", "DK", "SE", "NO", "GB", "IE"]
+# Target countries. merge-jobs drops jobs with a known country elsewhere; verify-ranking takes no job outside.
+# Owner decision 2026-12-23: no job abroad (also not AT/CH).
+countries = ["DE"]
 # The owner's own country; LinkedIn leaves it out of locations.
 default_country = "DE"
 
 [region.groups]
-DACH = ["DE", "AT", "CH"]
-Benelux = ["NL", "BE", "LU"]
-Nordics = ["DK", "SE", "NO"]
-UK_IE = ["GB", "IE"]
+DE = ["DE"]
+
+[location]
+# Hard rule (Stage 3): the place of work is within radius_km of place, or the posting allows full remote
+# from Germany. collect-ba searches around it (wo/umkreis), plus nationwide for postings with home office.
+place = "Berlin"
+radius_km = 50
 
 [arbeitsagentur]
 queries = ["Data Scientist", "Machine Learning Engineer", "AI Engineer"]

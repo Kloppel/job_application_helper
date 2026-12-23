@@ -20,7 +20,9 @@ import openpyxl.worksheet.datavalidation
 import openpyxl.worksheet.worksheet
 import pydantic
 
+import bot.model._cv
 from bot.common import _io, _naming, _paths, _vocabulary
+from bot.core import _cv, _review
 from bot.model import _applied, _job, _ranking, _report
 
 CURRENT_SHEET: str = "Current"
@@ -73,6 +75,9 @@ class SuggestionRow(_vocabulary.BaseModel):
     reasoning: str
     status: OwnerStatus = _vocabulary.SuggestionStatus.suggested
     notes: str | None = None
+    mail_hint: str | None = pydantic.Field(
+        default=None, description="pipeline: mails that may belong to this row, for the owner to decide"
+    )
     job_id: _vocabulary.JobID
     slot: _vocabulary.Slot
     owner_cells: dict[str, CellValue] = pydantic.Field(
@@ -92,12 +97,13 @@ class SuggestionRow(_vocabulary.BaseModel):
         is_status_set: bool = source.status != _vocabulary.SuggestionStatus.suggested
         status: _vocabulary.SuggestionStatus = source.status if is_status_set else self.status
         notes: str | None = source.notes if source.notes else self.notes
+        mail_hint: str | None = source.mail_hint if source.mail_hint else self.mail_hint
         source_cells: dict[str, CellValue] = {
             header: value for header, value in source.owner_cells.items() if value is not None
         }
         owner_cells: dict[str, CellValue] = {**self.owner_cells, **source_cells}
         out: SuggestionRow = self.model_copy(
-            update={"status": status, "notes": notes, "owner_cells": owner_cells}
+            update={"status": status, "notes": notes, "mail_hint": mail_hint, "owner_cells": owner_cells}
         )
         return out
 
@@ -112,6 +118,8 @@ class SuggestionRow(_vocabulary.BaseModel):
 
 
 COLUMNS: list[str] = [column for column in SuggestionRow.model_fields if column != "owner_cells"]
+# Columns added after the first workbooks were written; an older sheet without them is still valid.
+LATER_COLUMNS: set[str] = {"mail_hint"}
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -237,20 +245,11 @@ class ExcelUpdater(_vocabulary.BaseModel):
         sheets: SuggestionSheets = SuggestionSheets(
             current=current, archive=list(archive.values()), headers=headers
         )
-        applied_added: int = self._feed_back_applied(archive=sheets.archive)
+        applied_added: int = self.feed_back_applied(archive=sheets.archive)
 
-        # ____________________________________________________________________________________________________
-        warnings: list[str] = []
-        fallback_file: pathlib.Path | None = self._save(sheets=sheets)
-        if fallback_file is not None:
-            warnings.append(f"{self.paths.excel().name} is open in Excel; wrote {fallback_file.name} instead")
-            loguru.logger.warning(warnings[-1])
-        backups_dir: pathlib.Path = self.paths.xlsx_backups_dir()
-        backups_dir.mkdir(parents=True, exist_ok=True)
-        for merged_fallback in inputs:
-            if merged_fallback != self.paths.excel():
-                shutil.move(merged_fallback, backups_dir / merged_fallback.name)
-        write_csv_mirrors(paths=self.paths, sheets=sheets)
+        fallback_file: pathlib.Path | None = self.persist(sheets=sheets, inputs=inputs)
+        warnings: list[str] = self.warn_fallback(fallback_file=fallback_file)
+        self._write_review_file(current=current)
 
         out: UpdateResult = UpdateResult(
             current=len(current),
@@ -259,6 +258,27 @@ class ExcelUpdater(_vocabulary.BaseModel):
             fallback_file=str(fallback_file) if fallback_file else None,
             warnings=warnings,
         )
+        return out
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def persist(self, *, sheets: SuggestionSheets, inputs: list[pathlib.Path]) -> pathlib.Path | None:
+        """Docu"""
+        out: pathlib.Path | None = self._save(sheets=sheets)
+        backups_dir: pathlib.Path = self.paths.xlsx_backups_dir()
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        for merged_fallback in inputs:
+            if merged_fallback != self.paths.excel():
+                shutil.move(merged_fallback, backups_dir / merged_fallback.name)
+        write_csv_mirrors(paths=self.paths, sheets=sheets)
+        return out
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def warn_fallback(self, *, fallback_file: pathlib.Path | None) -> list[str]:
+        """Docu"""
+        if fallback_file is None:
+            return []
+        out: list[str] = [f"{self.paths.excel().name} is open in Excel; wrote {fallback_file.name} instead"]
+        loguru.logger.warning(out[0])
         return out
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -300,7 +320,7 @@ class ExcelUpdater(_vocabulary.BaseModel):
         return out
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    def _feed_back_applied(self, *, archive: list[SuggestionRow]) -> int:
+    def feed_back_applied(self, *, archive: list[SuggestionRow]) -> int:
         """Docu"""
         applied_path: pathlib.Path = self.paths.applied()
         entries: list[_applied.AppliedEntry] = (
@@ -338,6 +358,40 @@ class ExcelUpdater(_vocabulary.BaseModel):
             _applied.save_applied(path=applied_path, entries=entries)
         loguru.logger.debug(f"{added=} applied entries from the Excel status column")
         return added
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def _write_review_file(self, *, current: list[SuggestionRow]) -> None:
+        """Docu"""
+        review_file: pathlib.Path = self.paths.review_file()
+        # A rerun of update-excel keeps the boxes the owner ticked already.
+        old_text: str = review_file.read_text(encoding="utf-8") if review_file.exists() else ""
+        ticks: frozenset[_review.ReviewTick] = _review.search_ticks(text=old_text)
+        rejected: frozenset[_review.CVChangeTick] = _review.search_rejected_cv_changes(text=old_text)
+        entries: list[_review.ReviewEntry] = []
+        for row in current:
+            folder_name: str | None = None
+            cv_changes: list[bot.model._cv.CVChange] = []
+            keyword_score: bot.model._cv.KeywordScore | None = None
+            if row.application_folder:
+                folder: pathlib.Path = self.paths.root / row.application_folder
+                folder_name = folder.name
+                cv_changes = _cv.read_cv_changes(folder=folder)
+                keyword_score = _cv.read_keyword_score(folder=folder)
+            entry: _review.ReviewEntry = _review.ReviewEntry(
+                rank=row.rank,
+                company=row.company,
+                position=row.position,
+                score=row.score,
+                job_id=row.job_id,
+                folder_name=folder_name,
+                cv_changes=cv_changes,
+                keyword_score=keyword_score,
+            )
+            entries.append(entry)
+        review_text: str = _review.build_review_text(
+            date=self.paths.date, entries=entries, ticks=ticks, rejected=rejected
+        )
+        _io.write_text_atomic(path=review_file, text=review_text)
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     def _save(self, *, sheets: SuggestionSheets) -> pathlib.Path | None:
@@ -406,7 +460,9 @@ def read_sheet(*, sheet: openpyxl.worksheet.worksheet.Worksheet) -> list[Suggest
     if not values:
         return []
     headers: list[str] = read_headers(sheet=sheet)
-    missing: list[str] = [column for column in COLUMNS if column not in headers]
+    missing: list[str] = [
+        column for column in COLUMNS if column not in headers and column not in LATER_COLUMNS
+    ]
     if missing:
         raise ValueError(f"columns missing in sheet {sheet.title}: {missing=} {headers=}")
 
@@ -536,6 +592,10 @@ class ExcelVerifier(_vocabulary.BaseModel):
         inputs: list[pathlib.Path] = search_input_workbooks(paths=self.paths)
         if not inputs:
             return _report.CheckReport(errors=[f"no workbook found: {self.paths.excel()}"], warnings=[])
+        if not self.paths.ranking().exists():
+            return _report.CheckReport(
+                errors=[f"no ranking for {self.paths.date}: {self.paths.ranking()} is missing"], warnings=[]
+            )
         latest: pathlib.Path = max(inputs, key=lambda path: path.stat().st_mtime)
         sheets: SuggestionSheets = read_workbook(path=latest)
         ranking: _ranking.Ranking = _ranking.Ranking.from_file(path=self.paths.ranking())
@@ -599,11 +659,16 @@ class ExcelVerifier(_vocabulary.BaseModel):
                 out.append(f"Archive lost a row: {key=}")
                 continue
             after_row: SuggestionRow = after[key]
-            is_kept: bool = after_row.status == expected_row.status and after_row.notes == expected_row.notes
+            is_kept: bool = (
+                after_row.status == expected_row.status
+                and after_row.notes == expected_row.notes
+                and after_row.mail_hint == expected_row.mail_hint
+            )
             if not is_kept:
                 out.append(
                     f"owner columns changed: {key=} {expected_row.status=} {after_row.status=}"
                     f" {expected_row.notes=} {after_row.notes=}"
+                    f" {expected_row.mail_hint=} {after_row.mail_hint=}"
                 )
         return out
 

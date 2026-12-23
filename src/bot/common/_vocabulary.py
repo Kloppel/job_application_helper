@@ -51,6 +51,14 @@ class AppliedStatus(StrEnum):
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class CVChangeAction(StrEnum):
+    """Docu"""
+
+    add = enum.auto()
+    remove = enum.auto()
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 class CefrLevel(StrEnum):
     """Docu"""
 
@@ -73,6 +81,14 @@ class DescriptionSource(StrEnum):
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class CheckName(StrEnum):
+    """Docu"""
+
+    # Stage gmail: is_ok false = gmail-check said needs_owner or expires_soon.
+    gmail_token_fresh = enum.auto()
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 class ExclusionReason(StrEnum):
     """Docu"""
 
@@ -83,8 +99,18 @@ class ExclusionReason(StrEnum):
     excluded_company = enum.auto()
     language = enum.auto()
     letter_failed = enum.auto()
+    location = enum.auto()
     profile_mismatch = enum.auto()
     stale = enum.auto()
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class GmailTokenStatus(StrEnum):
+    """Docu"""
+
+    expires_soon = enum.auto()
+    needs_owner = enum.auto()
+    ok = enum.auto()
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -104,12 +130,38 @@ class LetterLanguage(StrEnum):
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class LocationFitKind(StrEnum):
+    """Docu"""
+
+    # Owner decision 2026-12-23: [location] place + radius_km, or full remote from Germany.
+    full_remote = enum.auto()
+    in_area = enum.auto()
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 class PostingStatus(StrEnum):
     """Docu"""
 
     closed = enum.auto()
     open = enum.auto()
     unknown = enum.auto()
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class ReviewAction(StrEnum):
+    """Docu"""
+
+    # The value is the checkbox label in the Review File.
+    ready_to_apply = "ready to apply"
+    write_recruiter = "write recruiter"
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class ReviewOutcome(StrEnum):
+    """Docu"""
+
+    done = enum.auto()
+    failed = enum.auto()
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

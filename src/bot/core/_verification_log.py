@@ -37,6 +37,28 @@ def build_stage_lines(*, stage: _run_report.StageReport) -> list[str]:
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def build_gmail_lines(*, report: _run_report.RunReport) -> list[str]:
+    """Docu"""
+    # Without Gmail there are no LinkedIn alerts and no status mails: this goes on top, not under warnings.
+    stage: _run_report.StageReport | None = report.search_stage(_run_report.StageName.gmail)
+    if stage is None:
+        return []
+    if stage.status == _vocabulary.StageStatus.passed and not stage.is_gmail_login_expiring():
+        return []
+    out: list[str] = [f"GMAIL ({stage.status}): {stage.details}"]
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def build_status_mails_line(*, counts: _run_report.StatusMailCounts | None) -> str:
+    """Docu"""
+    if counts is None:
+        return "status mails: not applied"
+    out: str = f"status mails: {counts.statuses_set} statuses set, {counts.hints_added} hints added"
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 def build_day_lines(*, paths: _paths.Paths) -> list[str]:
     """Docu"""
     if not paths.raw_jobs().exists():
@@ -65,7 +87,10 @@ def build_outcome_lines(*, report: _run_report.RunReport) -> list[str]:
     """Docu"""
     warnings: list[str] = []
     failures: list[str] = []
-    for stage in report.stages:
+    stages: list[_run_report.StageReport] = [
+        stage for stage in report.stages if stage.name != _run_report.StageName.gmail
+    ]
+    for stage in stages:
         failed_checks: list[str] = [check.check for check in stage.checks if not check.is_ok]
         if stage.status == _vocabulary.StageStatus.passed:
             # A stage may pass with a failed check the orchestrator judged harmless; the owner should see it.
@@ -79,7 +104,7 @@ def build_outcome_lines(*, report: _run_report.RunReport) -> list[str]:
     if failures:
         out.extend(["failures:", *failures])
     for status in [_vocabulary.StageStatus.skipped, _vocabulary.StageStatus.needs_owner]:
-        names: list[str] = [stage.name for stage in report.stages if stage.status == status]
+        names: list[str] = [stage.name for stage in stages if stage.status == status]
         if names:
             out.append(f"{status.value.replace('_', ' ')}: {', '.join(names)}")
     return out
@@ -94,8 +119,10 @@ def build_report_block(
         f"=== run {report.run_id} | {report.overall_status} | date {report.date.isoformat()}"
         f" | days {report.days} | written {written_at.isoformat(timespec='seconds')} ===",
     ]
+    lines.extend(build_gmail_lines(report=report))
     for stage in report.stages:
         lines.extend(build_stage_lines(stage=stage))
+    lines.append(build_status_mails_line(counts=report.status_mails))
     lines.extend(build_day_lines(paths=paths))
     lines.extend(build_outcome_lines(report=report))
     lines.append(f"summary: {report.summary}")

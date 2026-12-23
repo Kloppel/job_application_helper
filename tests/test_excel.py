@@ -12,8 +12,8 @@ import openpyxl.worksheet.worksheet
 import pytest
 
 from bot.common import _paths
-from bot.core import _excel
-from bot.model import _applied, _job, _report
+from bot.core import _excel, _status_mail_apply
+from bot.model import _applied, _job, _report, _status_mail
 
 HEADERS: list[str] = [
     "date",
@@ -184,6 +184,22 @@ def test_owner_edits_in_archive_are_kept_on_a_new_day(tmp_path: pathlib.Path) ->
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_verify_without_a_ranking_for_the_date_names_the_missing_file(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    _excel.ExcelUpdater(paths=_write_run(root=tmp_path, date="2026-12-06", job_id="li:1")).update()
+    paths: _paths.Paths = _paths.Paths(root=tmp_path, date=datetime.date(2026, 12, 7))
+    assert not paths.ranking().exists()
+
+    report: _report.CheckReport = _excel.ExcelVerifier(paths=paths).verify()
+
+    assert report == _report.CheckReport(
+        errors=[f"no ranking for 2026-12-07: {tmp_path}/data/jobs/2026-12-07/ranking.json is missing"],
+        warnings=[],
+    )
+    assert report.compute_exit_code() == 1
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 def test_status_set_in_current_wins_over_archive_default(tmp_path: pathlib.Path) -> None:
     """Docu"""
     current_row: list[str | int | None] = _row(date="2026-12-07", job_id="li:1", status="Skipped", notes=None)
@@ -296,10 +312,10 @@ def test_owner_column_keeps_its_place_and_content(tmp_path: pathlib.Path) -> Non
         list(row) for row in workbook["Archive"].iter_rows(values_only=True)
     ]
     current_header: list[str | int | None] = [cell.value for cell in workbook["Current"][1]]
-    assert archive_values[0] == headers
-    assert archive_values[1] == owner_row
+    assert archive_values[0] == [*headers, "mail_hint"]
+    assert archive_values[1] == [*owner_row, None]
     assert archive_values[2][16] is None
-    assert current_header == headers
+    assert current_header == [*headers, "mail_hint"]
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -340,6 +356,212 @@ def test_missing_application_folder_is_a_warning(tmp_path: pathlib.Path) -> None
 
     assert _excel.ExcelVerifier(paths=paths).verify() == _report.CheckReport(
         errors=[], warnings=["Current row has no application folder: row.job_id='li:1'"]
+    )
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_status_set_from_a_mail_passes_verify(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+    _excel.ExcelUpdater(paths=paths).update()
+    candidates: _status_mail.StatusMailCandidates = _status_mail.StatusMailCandidates.model_validate(
+        {
+            "checked_until": "2026-12-07T09:00:00+01:00",
+            "suggestions": [],
+            "mails": [
+                {
+                    "mail_id": "m1",
+                    "received": "2026-12-07",
+                    "sender": "jobs@acme.com",
+                    "subject": "Application received",
+                    "text": "We received your application.",
+                }
+            ],
+        }
+    )
+    matches: _status_mail.AgentMailMatches = _status_mail.AgentMailMatches.model_validate(
+        {
+            "matches": [
+                {
+                    "mail_id": "m1",
+                    "job_id": "li:1",
+                    "kind": "confirmation",
+                    "evidence": "We received your application.",
+                    "is_certain": True,
+                }
+            ]
+        }
+    )
+
+    result: _status_mail_apply.MailApplyResult = _status_mail_apply.StatusMailApplier(paths=paths).apply(
+        candidates=candidates, agent_matches=matches
+    )
+    _excel.ExcelUpdater(paths=paths).update()
+
+    assert result.statuses_set == 1
+    assert _excel.read_workbook(path=tmp_path / "job_suggestions.xlsx").archive[0].status == "applied"
+    assert _excel.ExcelVerifier(paths=paths).verify().errors == []
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class VerifyCase(typing.NamedTuple):
+    """Docu"""
+
+    before_status: str
+    before_hint: str | None
+    after_status: str
+    after_hint: str | None
+    expected_errors: list[str]
+
+
+verify_cases: list[VerifyCase] = [
+    VerifyCase(
+        before_status="applied",
+        before_hint="rejection? 2026-12-08",
+        after_status="applied",
+        after_hint="rejection? 2026-12-08",
+        expected_errors=[],
+    ),
+    VerifyCase(
+        before_status="suggested",
+        before_hint=None,
+        after_status="applied",
+        after_hint=None,
+        expected_errors=[
+            "owner columns changed: key='2026-12-07|li:1'"
+            " expected_row.status=<SuggestionStatus.suggested: 'suggested'>"
+            " after_row.status=<SuggestionStatus.applied: 'applied'>"
+            " expected_row.notes=None after_row.notes=None"
+            " expected_row.mail_hint=None after_row.mail_hint=None"
+        ],
+    ),
+    VerifyCase(
+        before_status="suggested",
+        before_hint="rejection? 2026-12-08",
+        after_status="suggested",
+        after_hint=None,
+        expected_errors=[
+            "owner columns changed: key='2026-12-07|li:1'"
+            " expected_row.status=<SuggestionStatus.suggested: 'suggested'>"
+            " after_row.status=<SuggestionStatus.suggested: 'suggested'>"
+            " expected_row.notes=None after_row.notes=None"
+            " expected_row.mail_hint='rejection? 2026-12-08' after_row.mail_hint=None"
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("case", verify_cases)
+def test_verify_reports_a_changed_status_or_a_lost_mail_hint(
+    tmp_path: pathlib.Path, case: VerifyCase
+) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+    headers: list[str] = [*HEADERS, "mail_hint"]
+    before: list[str | int | None] = [
+        *_row(date="2026-12-07", job_id="li:1", status=case.before_status, notes=None),
+        case.before_hint,
+    ]
+    after: list[str | int | None] = [
+        *_row(date="2026-12-07", job_id="li:1", status=case.after_status, notes=None),
+        case.after_hint,
+    ]
+    (tmp_path / "logs" / "xlsx_backups").mkdir(parents=True)
+    _write_workbook(
+        path=tmp_path / "logs" / "xlsx_backups" / "20261207T080000000000.xlsx",
+        current=[before],
+        archive=[before],
+        headers=headers,
+    )
+    _write_workbook(path=tmp_path / "job_suggestions.xlsx", current=[after], archive=[after], headers=headers)
+
+    assert _excel.ExcelVerifier(paths=paths).verify().errors == case.expected_errors
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_review_file_lists_each_job_with_its_boxes(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    assert paths.review_file().read_text(encoding="utf-8") == (
+        "# Review 2026-12-07\n"
+        "\n"
+        "Untick a CV Change you do not want. Tick a box and save."
+        " ready to apply: builds the Job CV and the merged PDF,"
+        " then opens the folder and the application page."
+        " write recruiter: copies the Recruiter Message and opens a LinkedIn search"
+        " for the company's recruiters."
+        " Each box acts once; a box that failed acts again after you untick it, save, tick it and save."
+        " The status lives only in job_suggestions.xlsx."
+        " A rerun of the pipeline rewrites this file and keeps only the boxes; other edits are lost.\n"
+        "\n"
+        "## 1. Acme: Data Scientist (score 81)\n"
+        "\n"
+        "<!-- job_id: li:1 -->\n"
+        "[Folder](Acme_Data_Scientist/)\n"
+        "\n"
+        "- [ ] ready to apply\n"
+        "- [ ] write recruiter\n"
+    )
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_review_file_keeps_the_ticks_on_a_rewrite(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+    _excel.ExcelUpdater(paths=paths).update()
+    ticked: str = paths.review_file().read_text(encoding="utf-8").replace("- [ ] write", "- [x] write")
+    paths.review_file().write_text(ticked, encoding="utf-8")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    assert paths.review_file().read_text(encoding="utf-8") == ticked
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_review_file_keeps_the_rejected_cv_changes_on_a_rewrite(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+    folder: pathlib.Path = paths.applications_dir() / "Acme_Data_Scientist"
+    (folder / "cv_changes.json").write_text(
+        '{"keywords": ["Airflow"], "changes": ['
+        '{"action": "add", "term": "Apache Airflow", "group": "Tools", "evidence": "Airflow"},'
+        '{"action": "remove", "term": "Fortran", "group": "Tools", "evidence": null}]}'
+    )
+    (folder / "keyword_score.json").write_text(
+        '{"keywords": ["Airflow"], "before": 0.0, "after": 1.0,'
+        ' "missing_before": ["Airflow"], "missing_after": []}'
+    )
+    _excel.ExcelUpdater(paths=paths).update()
+    review_text: str = paths.review_file().read_text(encoding="utf-8")
+    assert review_text.endswith(
+        "[Folder](Acme_Data_Scientist/)\n"
+        "[CV diff](Acme_Data_Scientist/CV_diff.pdf), Keyword Score 0% before, 100% after"
+        " all proposed CV Changes\n\n"
+        "- [x] CV add: Apache Airflow\n- [x] CV remove: Fortran\n"
+        "- [ ] ready to apply\n- [ ] write recruiter\n"
+    )
+    unticked: str = review_text.replace("- [x] CV remove", "- [ ] CV remove")
+    paths.review_file().write_text(unticked, encoding="utf-8")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    assert paths.review_file().read_text(encoding="utf-8") == unticked
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_review_file_has_no_boxes_without_application_folder(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    paths: _paths.Paths = _write_run(root=tmp_path, date="2026-12-07", job_id="li:1")
+    shutil.rmtree(paths.applications_dir() / "Acme_Data_Scientist")
+
+    _excel.ExcelUpdater(paths=paths).update()
+
+    review_text: str = paths.review_file().read_text(encoding="utf-8")
+    assert review_text.endswith(
+        "## 1. Acme: Data Scientist (score 81)\n\n<!-- job_id: li:1 -->\nNo application folder.\n"
     )
 
 

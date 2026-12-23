@@ -178,6 +178,33 @@ class RankingRules(_vocabulary.BaseModel):
         return out
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def search_location_violation(self, *, scored_job: _ranking.ScoredJob) -> _ranking.Exclusion | None:
+        """Docu"""
+        job: _job.Job = self.jobs[scored_job.job_id]
+        problem: str | None = self._search_location_problem(scored_job=scored_job, job=job)
+        if problem is None:
+            return None
+
+        out: _ranking.Exclusion = _ranking.Exclusion(
+            job_id=job.job_id, reason=_vocabulary.ExclusionReason.location, evidence=problem
+        )
+        return out
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def _search_location_problem(self, *, scored_job: _ranking.ScoredJob, job: _job.Job) -> str | None:
+        """Docu"""
+        if job.country not in self.search.region.countries:
+            return f"country {job.country} is not in [region] countries"
+        if scored_job.location_fit is None:
+            return "no location_fit"
+        if not job.has_quote(evidence=scored_job.location_fit.evidence):
+            return (
+                "location_fit quote is not in the job's location or description:"
+                f" {scored_job.location_fit.evidence!r}"
+            )
+        return None
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     def search_exclusion(
         self, *, scored_job: _ranking.ScoredJob, with_availability: bool
     ) -> _ranking.Exclusion | None:
@@ -192,6 +219,9 @@ class RankingRules(_vocabulary.BaseModel):
                 reason=_vocabulary.ExclusionReason.language,
                 evidence=f"{violation.language} {violation.level}: {violation.evidence}",
             )
+        location_violation: _ranking.Exclusion | None = self.search_location_violation(scored_job=scored_job)
+        if location_violation is not None:
+            return location_violation
 
         applied_entry: _applied.AppliedEntry | None = self.search_applied(job=job)
         if applied_entry is not None:
@@ -380,6 +410,8 @@ class RankingRules(_vocabulary.BaseModel):
         errors: list[str] = self._check_selection_rule(ranking=ranking)
         for ranked_job in ranking.selected:
             errors.extend(self._check_selected_job(ranked_job=ranked_job))
+        for scored_job in ranking.reserve:
+            errors.extend(self._check_reserve_job(scored_job=scored_job))
 
         out: _report.CheckReport = _report.CheckReport(errors=errors, warnings=list(ranking.warnings))
         return out
@@ -435,17 +467,31 @@ class RankingRules(_vocabulary.BaseModel):
         min_score: int = self.search.ranking.min_score
         if ranked_job.score < min_score:
             errors.append(f"{label}: score {ranked_job.score} below min_score {min_score}")
+        exclusion: _ranking.Exclusion | None = self.search_exclusion(
+            scored_job=ranked_job, with_availability=True
+        )
+        if exclusion is not None:
+            # An excluded job goes anyway; a country outside [region] has no group to compare.
+            errors.append(f"{label}: {exclusion.reason} ({exclusion.evidence})")
+            return errors
         region_group: str | None = self.compute_region_group(job=job)
         if ranked_job.region_group != region_group:
             errors.append(
                 f"{label}: region group {ranked_job.region_group}, but the job's country is in {region_group}"
             )
-        exclusion: _ranking.Exclusion | None = self.search_exclusion(
-            scored_job=ranked_job, with_availability=True
-        )
-        if exclusion is not None:
-            errors.append(f"{label}: {exclusion.reason} ({exclusion.evidence})")
         return errors
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def _check_reserve_job(self, *, scored_job: _ranking.ScoredJob) -> list[str]:
+        """Docu"""
+        label: str = f"reserve {scored_job.job_id}"
+        if scored_job.job_id not in self.jobs:
+            return [f"{label}: job_id is not in raw_jobs.json"]
+
+        exclusion: _ranking.Exclusion | None = self.search_location_violation(scored_job=scored_job)
+        if exclusion is None:
+            return []
+        return [f"{label}: {exclusion.reason} ({exclusion.evidence})"]
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

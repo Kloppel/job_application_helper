@@ -35,3 +35,6 @@ Screenshots/
 
 # macOS folder metadata
 .DS_Store
+.scratch
+CV_skills_Topf.md
+data/status_mails_state.json

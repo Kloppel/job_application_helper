@@ -1,11 +1,13 @@
 """Docu"""
 
 import datetime
+import pathlib
 import typing
 
 import pytest
 
 from bot.browser import _chrome, _linkedin_enrich, _linkedin_session
+from bot.common import _config
 from bot.model import _job, _ranking
 
 TODAY: datetime.date = datetime.date(2026, 12, 7)
@@ -156,6 +158,51 @@ window_cases: list[WindowCase] = [
 def test_window_is_reused_only_when_all_real_tabs_are_linkedin(case: WindowCase) -> None:
     """Docu"""
     assert _chrome.is_linkedin_window(urls=case.urls) == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class StartCommandCase(typing.NamedTuple):
+    """Docu"""
+
+    exe: str
+    expected_launcher: list[str]
+
+
+start_command_cases: list[StartCommandCase] = [
+    StartCommandCase(
+        exe="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        expected_launcher=["open", "-g", "-j", "-n", "-a", "/Applications/Google Chrome.app", "--args"],
+    ),
+    StartCommandCase(exe="/usr/bin/google-chrome", expected_launcher=["/usr/bin/google-chrome"]),
+]
+
+
+@pytest.mark.parametrize("case", start_command_cases)
+def test_bot_chrome_starts_without_becoming_the_active_app(case: StartCommandCase) -> None:
+    """Docu"""
+    settings: _config.ChromeSettings = _config.ChromeSettings(
+        exe=pathlib.Path(case.exe),
+        profile_dir=pathlib.Path("/bot/profile"),
+        port=9333,
+        login_timeout_s=300,
+        page_timeout_s=30,
+    )
+
+    command: list[str] = _chrome.build_start_command(
+        settings=settings, start_url="https://www.linkedin.com/feed/"
+    )
+    assert command == [
+        *case.expected_launcher,
+        "--remote-debugging-port=9333",
+        "--remote-debugging-address=127.0.0.1",
+        "--user-data-dir=/bot/profile",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-background-timer-throttling",
+        "https://www.linkedin.com/feed/",
+    ]
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

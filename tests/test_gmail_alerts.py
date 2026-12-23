@@ -2,9 +2,14 @@
 
 import base64
 import datetime
+import json
+import os
 import pathlib
 import typing
 
+import google.auth.exceptions
+import google.auth.transport
+import google.oauth2.credentials
 import pydantic
 import pytest
 
@@ -343,3 +348,111 @@ def test_lookback_is_n_days_plus_the_overlap(case: LookbackCase) -> None:
         sender="jobalerts-noreply@linkedin.com", lookback_hours=case.lookback_hours
     )
     assert config.compute_lookback_hours(days=case.days) == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class RevokedTokenRequest(google.auth.transport.Request):
+    """Docu"""
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def __call__(
+        self, *, url: str, method: str, body: bytes, headers: dict[str, str]
+    ) -> google.auth.transport.Response:
+        """Docu"""
+        raise google.auth.exceptions.RefreshError(
+            "invalid_grant: Token has been expired or revoked.", {"error": "invalid_grant"}
+        )
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class UnsentRequest(google.auth.transport.Request):
+    """Docu"""
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def __call__(
+        self, *, url: str, method: str, body: bytes, headers: dict[str, str]
+    ) -> google.auth.transport.Response:
+        """Docu"""
+        # A token that has not expired needs no refresh, so no request may go out.
+        raise AssertionError(f"unexpected token refresh: {method} {url}")
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _write_token(*, tmp_path: pathlib.Path, expiry: datetime.datetime) -> _config.GmailSettings:
+    """Docu"""
+    token: pathlib.Path = tmp_path / "gmail_token.json"
+    token_json: dict[str, pydantic.JsonValue] = {
+        "token": "access",
+        "refresh_token": "refresh",
+        "client_id": "client",
+        "client_secret": "secret",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "scopes": _gmail_alerts.SCOPES,
+        "expiry": expiry.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    token.write_text(json.dumps(token_json), encoding="utf-8")
+    out: _config.GmailSettings = _config.GmailSettings(client_secret=tmp_path / "client.json", token=token)
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_revoked_token_raises_with_the_gmail_auth_fix(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    an_hour_ago: datetime.datetime = datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(hours=1)
+    settings: _config.GmailSettings = _write_token(tmp_path=tmp_path, expiry=an_hour_ago)
+
+    with pytest.raises(_gmail_alerts.GmailLoginError) as exc_info:
+        _gmail_alerts.configure_credentials(settings=settings, request=RevokedTokenRequest())
+    assert "Gmail login expired or revoked, run `uv run gmail-auth`" in str(exc_info.value)
+    assert "invalid_grant" in str(exc_info.value)
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_gmail_check_needs_the_owner_when_the_token_is_revoked(tmp_path: pathlib.Path) -> None:
+    """Docu"""
+    now: datetime.datetime = datetime.datetime.now(tz=datetime.UTC)
+    settings: _config.GmailSettings = _write_token(
+        tmp_path=tmp_path, expiry=now - datetime.timedelta(hours=1)
+    )
+
+    result: _gmail_alerts.GmailCheckResult = _gmail_alerts.check_token(
+        settings=settings, request=RevokedTokenRequest(), now=now
+    )
+    assert result.status == _vocabulary.GmailTokenStatus.needs_owner
+    assert "run `uv run gmail-auth`" in result.detail
+    assert result.compute_exit_code() == 2
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class TokenAgeCase(typing.NamedTuple):
+    """Docu"""
+
+    token_age: datetime.timedelta
+    expected: _vocabulary.GmailTokenStatus
+
+
+token_age_cases: list[TokenAgeCase] = [
+    TokenAgeCase(token_age=datetime.timedelta(days=5, hours=23), expected=_vocabulary.GmailTokenStatus.ok),
+    TokenAgeCase(token_age=datetime.timedelta(days=6), expected=_vocabulary.GmailTokenStatus.expires_soon),
+]
+
+
+@pytest.mark.parametrize("case", token_age_cases)
+def test_gmail_check_warns_from_day_6_after_gmail_auth(tmp_path: pathlib.Path, case: TokenAgeCase) -> None:
+    """Docu"""
+    now: datetime.datetime = datetime.datetime.now(tz=datetime.UTC)
+    settings: _config.GmailSettings = _write_token(
+        tmp_path=tmp_path, expiry=now + datetime.timedelta(hours=1)
+    )
+    written: float = (now - case.token_age).timestamp()
+    os.utime(settings.token, (written, written))
+    credentials: google.oauth2.credentials.Credentials = (
+        google.oauth2.credentials.Credentials.from_authorized_user_file(str(settings.token))
+    )
+    assert not credentials.expired
+
+    result: _gmail_alerts.GmailCheckResult = _gmail_alerts.check_token(
+        settings=settings, request=UnsentRequest(), now=now
+    )
+    assert result.status == case.expected
+    assert result.compute_exit_code() == 0

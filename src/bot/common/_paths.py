@@ -7,6 +7,13 @@ from bot.common import _vocabulary
 
 JOB_POSTING_NAME: str = "job_posting.json"
 REQUIREMENTS_NAME: str = "requirements.md"
+RECRUITER_MESSAGE_NAME: str = "recruiter_message.txt"
+CV_CHANGES_NAME: str = "cv_changes.json"
+KEYWORD_SCORE_NAME: str = "keyword_score.json"
+CV_DIFF_NAME: str = "CV_diff.pdf"
+JOB_CV_TEX_NAME: str = "Job_CV.tex"
+JOB_CV_NAME: str = "Job_CV.pdf"
+MASTER_CV_COPY_NAME: str = "Master_CV.tex"
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -35,6 +42,31 @@ class Paths(_vocabulary.BaseModel):
     def resources_dir(self) -> pathlib.Path:
         """Docu"""
         return self.root / "resources"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def master_cv_tex(self) -> pathlib.Path:
+        """Docu"""
+        return self.resources_dir() / "cv" / "CV.tex"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def master_cv_review_dir(self) -> pathlib.Path:
+        """Docu"""
+        return self.root / "logs" / "master_cv"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def master_cv_review_file(self) -> pathlib.Path:
+        """Docu"""
+        return self.master_cv_review_dir() / "review.md"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def cv_backups_dir(self) -> pathlib.Path:
+        """Docu"""
+        return self.root / "logs" / "cv_backups"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def profile(self) -> pathlib.Path:
+        """Docu"""
+        return self.root / "data" / "profile.md"
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     def latex_sample_dir(self) -> pathlib.Path:
@@ -92,6 +124,21 @@ class Paths(_vocabulary.BaseModel):
         return self.jobs_dir() / "ranking.json"
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def status_mails(self) -> pathlib.Path:
+        """Docu"""
+        return self.jobs_dir() / "status_mails.json"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def status_mails_agent(self) -> pathlib.Path:
+        """Docu"""
+        return self.jobs_dir() / "status_mails.agent.json"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def status_mails_state(self) -> pathlib.Path:
+        """Docu"""
+        return self.root / "data" / "status_mails_state.json"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     def verification_log(self) -> pathlib.Path:
         """Docu"""
         return self.jobs_dir() / "verification.log"
@@ -100,6 +147,16 @@ class Paths(_vocabulary.BaseModel):
     def applications_dir(self) -> pathlib.Path:
         """Docu"""
         return self.root / "applications" / self.date.isoformat()
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def review_file(self) -> pathlib.Path:
+        """Docu"""
+        return self.applications_dir() / "review.md"
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def review_done(self) -> pathlib.Path:
+        """Docu"""
+        return self.root / "logs" / "review_done" / f"{self.date.isoformat()}.json"
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     def withdrawn_dir(self) -> pathlib.Path:

@@ -12,16 +12,17 @@ import unicodedata
 import loguru
 import pypdf
 import pypdf.errors
+import pypdf.generic
 
 from bot.common import _config, _io, _naming, _paths, _vocabulary
-from bot.core import _excel, _pdf_merge
+from bot.core import _cv, _excel, _pdf_merge
 from bot.model import _applied, _job, _ranking, _report, _writer
 
 A4_TOLERANCE_PT: float = 2.0
-MIN_TARGET_WORDS: int = 450
-MAX_TARGET_WORDS: int = 650
 MIN_LANGUAGE_WORDS: int = 10
 MIN_COMPANY_NAME: int = 3
+# The owner sends the message as the note of a LinkedIn connection request, which allows 300 characters.
+MAX_RECRUITER_MESSAGE_CHARS: int = 300
 BUILD_LOG_NAME: str = "build.log"
 CLASS_NAME: str = "brownletter.cls"
 TEMPLATE_NAME: str = "main.tex"
@@ -55,6 +56,7 @@ PLACEHOLDER_PATTERN: re.Pattern[str] = re.compile(
 )
 UMLAUT_ARTEFACT_PATTERN: re.Pattern[str] = re.compile(r"[aouAOU] ?\u00a8|\u00a8 ?[aouAOU]|\u0308")
 UMLAUT_WORD_PATTERN: re.Pattern[str] = re.compile(r"[A-Za-zÄÖÜäöüß]*[ÄÖÜäöüß][A-Za-zÄÖÜäöüß]*")
+MESSAGE_PLACEHOLDER_PATTERN: re.Pattern[str] = re.compile(r"\b(?:COMPANY|ROLE|X)\b(?!-)")
 BABEL_PATTERN: re.Pattern[str] = re.compile(r"\\usepackage\[(\w+)\]\{babel\}")
 
 
@@ -92,6 +94,7 @@ class LetterFacts(_vocabulary.BaseModel):
     text: str
     page_sizes: list[PageSize]
     build_log: str
+    recruiter_message: str | None
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     @staticmethod
@@ -112,8 +115,16 @@ class LetterFacts(_vocabulary.BaseModel):
             ]
 
         build_log: str = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+        message_path: pathlib.Path = folder / _paths.RECRUITER_MESSAGE_NAME
+        recruiter_message: str | None = (
+            message_path.read_text(encoding="utf-8").strip() if message_path.exists() else None
+        )
         out: LetterFacts = LetterFacts(
-            tex=tex_path.read_text(encoding="utf-8"), text=text, page_sizes=page_sizes, build_log=build_log
+            tex=tex_path.read_text(encoding="utf-8"),
+            text=text,
+            page_sizes=page_sizes,
+            build_log=build_log,
+            recruiter_message=recruiter_message,
         )
         return out
 
@@ -143,20 +154,19 @@ class LetterChecker(_vocabulary.BaseModel):
 
         errors: list[str] = []
         errors.extend(self._check_build(build_log=facts.build_log))
-        errors.extend(self._check_pages(page_sizes=facts.page_sizes))
+        errors.extend(self._check_pages(page_sizes=facts.page_sizes, words=words))
         errors.extend(self._check_umlauts(tex=facts.tex, raw_text=facts.text, text=text))
         errors.extend(self._check_language(text=text, letter_language=letter_language))
         errors.extend(self._check_content(text=text))
+        errors.extend(
+            self._check_recruiter_message(
+                recruiter_message=facts.recruiter_message, letter_language=letter_language
+            )
+        )
         if words < self.application.min_words:
             errors.append(f"letter has {words} words, at least {self.application.min_words} are required")
 
-        warnings: list[str] = []
-        if not MIN_TARGET_WORDS <= words <= MAX_TARGET_WORDS:
-            warnings.append(f"letter has {words} words, the target is {MIN_TARGET_WORDS}-{MAX_TARGET_WORDS}")
-
-        out: LetterReport = LetterReport(
-            errors=errors, warnings=warnings, words=words, pages=len(facts.page_sizes)
-        )
+        out: LetterReport = LetterReport(errors=errors, warnings=[], words=words, pages=len(facts.page_sizes))
         loguru.logger.debug(f"{out=}")
         return out
 
@@ -176,11 +186,16 @@ class LetterChecker(_vocabulary.BaseModel):
         return out
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    def _check_pages(self, *, page_sizes: list[PageSize]) -> list[str]:
+    def _check_pages(self, *, page_sizes: list[PageSize], words: int) -> list[str]:
         """Docu"""
         out: list[str] = []
-        if not 1 <= len(page_sizes) <= self.application.max_pages:
-            out.append(f"letter PDF has {len(page_sizes)} pages, allowed are 1-{self.application.max_pages}")
+        if not page_sizes:
+            out.append("letter PDF has no pages")
+        if len(page_sizes) > self.application.max_pages:
+            out.append(
+                f"letter PDF has {len(page_sizes)} pages, the limit is {self.application.max_pages}:"
+                f" shorten the letter (now {words} words)"
+            )
         not_a4: list[PageSize] = [page_size for page_size in page_sizes if not page_size.is_a4()]
         if not_a4:
             out.append(f"letter is not A4: {not_a4[0].width:.0f} x {not_a4[0].height:.0f} pt")
@@ -256,6 +271,42 @@ class LetterChecker(_vocabulary.BaseModel):
         )
         if other_companies:
             out.append(f"other companies from applied.json are named: {other_companies}")
+        return out
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def _check_recruiter_message(
+        self, *, recruiter_message: str | None, letter_language: _vocabulary.LetterLanguage
+    ) -> list[str]:
+        """Docu"""
+        if recruiter_message is None:
+            return [f"{_paths.RECRUITER_MESSAGE_NAME} is missing"]
+
+        out: list[str] = []
+        if len(recruiter_message) > MAX_RECRUITER_MESSAGE_CHARS:
+            out.append(
+                f"recruiter message has {len(recruiter_message)} characters,"
+                f" at most {MAX_RECRUITER_MESSAGE_CHARS} are allowed"
+            )
+        if self.job.company not in recruiter_message:
+            out.append(f"recruiter message lacks the company name: {self.job.company!r}")
+        if self.job.title not in recruiter_message:
+            out.append(f"recruiter message lacks the exact job title: {self.job.title!r}")
+        if re.search(r"\bNAME\b", recruiter_message) is None:
+            out.append("recruiter message lacks the placeholder NAME")
+        # COMPANY, ROLE or X may be a word of the real company name or job title.
+        message_without_title: str = recruiter_message.replace(self.job.title, "")
+        message_without_facts: str = message_without_title.replace(self.job.company, "")
+        placeholders: list[str] = [
+            *PLACEHOLDER_PATTERN.findall(message_without_facts),
+            *MESSAGE_PLACEHOLDER_PATTERN.findall(message_without_facts),
+        ]
+        if placeholders:
+            out.append(f"placeholders in the recruiter message: {placeholders}")
+        message_language: _vocabulary.LanguageCode | None = _job.detect_language(text=recruiter_message)
+        if message_language is None:
+            out.append(f"recruiter message language is unclear, the letter is in {letter_language}")
+        elif message_language != letter_language:
+            out.append(f"recruiter message is written in {message_language}, the letter in {letter_language}")
         return out
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -393,6 +444,8 @@ def prepare_application(*, paths: _paths.Paths, settings: _config.Settings, rank
         raise ValueError(f"default documents are missing in {paths.resources_dir()}: {missing}")
     for name in documents:
         shutil.copy2(paths.resources_dir() / name, folder / name)
+    # The Job CV starts from this copy, so a later Master CV update leaves this application alone.
+    shutil.copy2(paths.master_cv_tex(), folder / _paths.MASTER_CV_COPY_NAME)
     # ______________________________________________________________________________________________________
 
     requirements: str = build_requirements_skeleton(
@@ -435,6 +488,69 @@ def search_never_attached(*, names: list[str], prefixes: list[str]) -> list[str]
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def build_merged_path(*, folder: pathlib.Path) -> pathlib.Path:
+    """Docu"""
+    out: pathlib.Path = folder / f"{MERGED_PREFIX}{folder.name}_merged.pdf"
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def write_checked_merged_pdf(
+    *, folder: pathlib.Path, inputs: list[pathlib.Path], application: _config.ApplicationSettings
+) -> _report.CheckReport:
+    """Docu"""
+    merged: pathlib.Path = build_merged_path(folder=folder)
+    compressed: pathlib.Path = _pdf_merge.build_compressed_path(output=merged)
+    compressed.unlink(missing_ok=True)
+    expected_pages: int = sum(len(pypdf.PdfReader(pdf).pages) for pdf in inputs)
+    _pdf_merge.merge_pdfs(inputs=inputs, output=merged)
+    pages: int = len(pypdf.PdfReader(merged).pages)
+    loguru.logger.info(f"merged {[pdf.name for pdf in inputs]} into {merged.name} ({pages} pages)")
+    smallest: pathlib.Path = merged
+    if _pdf_merge.compute_size_mb(path=merged) > application.max_merged_mb:
+        _pdf_merge.compress_pdf(source=merged, output=compressed)
+        smallest = compressed
+    # ______________________________________________________________________________________________________
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    if pages != expected_pages:
+        errors.append(f"merged PDF has {pages} pages, the inputs have {expected_pages}")
+    smallest_mb: float = _pdf_merge.compute_size_mb(path=smallest)
+    if smallest_mb > application.max_merged_mb:
+        warnings.append(f"{smallest.name} has {smallest_mb:.1f} MB, more than {application.max_merged_mb} MB")
+    requirements: str = (folder / _paths.REQUIREMENTS_NAME).read_text(encoding="utf-8")
+    size_limit_mb: float | None = _excel.Requirements.from_markdown(text=requirements).size_limit_mb
+    if size_limit_mb is not None and smallest_mb > size_limit_mb:
+        errors.append(f"{smallest.name} has {smallest_mb:.1f} MB, the posting allows {size_limit_mb} MB")
+    out: _report.CheckReport = _report.CheckReport(errors=errors, warnings=warnings)
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def rebuild_merged_pdf_with_job_cv(*, folder: pathlib.Path, application: _config.ApplicationSettings) -> None:
+    """Docu"""
+    merged: pathlib.Path = build_merged_path(folder=folder)
+    # finish-application names each bookmark after its input file; that keeps the writer's order.
+    titles: list[str] = [
+        item.title for item in pypdf.PdfReader(merged).outline if isinstance(item, pypdf.generic.Destination)
+    ]
+    cv_name: str = application.default_documents[0]
+    inputs: list[pathlib.Path] = [
+        folder / (_paths.JOB_CV_NAME if f"{title}.pdf" == cv_name else f"{title}.pdf") for title in titles
+    ]
+    if folder / _paths.JOB_CV_NAME not in inputs:
+        raise ValueError(f"merged PDF has no {cv_name} to replace with the Job CV: {merged} {titles=}")
+    report: _report.CheckReport = write_checked_merged_pdf(
+        folder=folder, inputs=inputs, application=application
+    )
+    if report.errors:
+        raise RuntimeError(f"merged PDF with the Job CV fails its checks: {merged} {report.errors}")
+    if report.warnings:
+        loguru.logger.warning(f"merged PDF with the Job CV: {report.warnings}")
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 def finish_application(
     *, folder: pathlib.Path, settings: _config.Settings, writer_result: _writer.WriterResult
 ) -> _report.CheckReport:
@@ -449,6 +565,8 @@ def finish_application(
         errors.append(f"folder name is {folder.name!r}, expected {expected_name!r}")
     if not letter_pdf.exists():
         errors.append(f"letter PDF is missing: {letter_pdf.name}")
+    if not (folder / _paths.RECRUITER_MESSAGE_NAME).is_file():
+        errors.append(f"{_paths.RECRUITER_MESSAGE_NAME} is missing")
     missing: list[str] = [
         name for name in search_listed_files(requirements=requirements) if not (folder / name).exists()
     ]
@@ -476,41 +594,25 @@ def finish_application(
     if errors:
         return _report.CheckReport(errors=errors, warnings=[])
 
-    merged: pathlib.Path = folder / f"{MERGED_PREFIX}{folder.name}_merged.pdf"
-    compressed: pathlib.Path = _pdf_merge.build_compressed_path(output=merged)
-    compressed.unlink(missing_ok=True)
-    expected_pages: int = sum(len(pypdf.PdfReader(pdf).pages) for pdf in inputs)
-    _pdf_merge.merge_pdfs(inputs=inputs, output=merged)
-    pages: int = len(pypdf.PdfReader(merged).pages)
-    if pages != expected_pages:
-        errors.append(f"merged PDF has {pages} pages, the inputs have {expected_pages}")
-    loguru.logger.info(f"merged {[pdf.name for pdf in inputs]} into {merged.name} ({pages} pages)")
+    merged_report: _report.CheckReport = write_checked_merged_pdf(
+        folder=folder, inputs=inputs, application=settings.application
+    )
     # ______________________________________________________________________________________________________
 
     warnings: list[str] = []
     left_out: list[str] = [
         pdf.name
         for pdf in sorted(folder.glob("*.pdf"))
-        if pdf not in inputs and not pdf.name.startswith(MERGED_PREFIX)
+        if pdf not in inputs and not pdf.name.startswith(MERGED_PREFIX) and pdf.name != _paths.CV_DIFF_NAME
     ]
     if left_out:
         warnings.append(f"PDFs in the folder that are not in the merged PDF: {left_out}")
     if writer_result.missing_documents:
         warnings.append(f"documents the owner must still provide: {writer_result.missing_documents}")
-    smallest: pathlib.Path = merged
-    if _pdf_merge.compute_size_mb(path=merged) > settings.application.max_merged_mb:
-        _pdf_merge.compress_pdf(source=merged, output=compressed)
-        smallest = compressed
-    smallest_mb: float = _pdf_merge.compute_size_mb(path=smallest)
-    if smallest_mb > settings.application.max_merged_mb:
-        warnings.append(
-            f"{smallest.name} has {smallest_mb:.1f} MB, more than {settings.application.max_merged_mb} MB"
-        )
-    size_limit_mb: float | None = _excel.Requirements.from_markdown(text=requirements).size_limit_mb
-    if size_limit_mb is not None and smallest_mb > size_limit_mb:
-        errors.append(f"{smallest.name} has {smallest_mb:.1f} MB, the posting allows {size_limit_mb} MB")
 
-    out: _report.CheckReport = _report.CheckReport(errors=errors, warnings=warnings)
+    out: _report.CheckReport = _report.CheckReport(
+        errors=merged_report.errors, warnings=[*warnings, *merged_report.warnings]
+    )
     return out
 
 
@@ -545,7 +647,13 @@ def check_main() -> None:
         application=settings.application,
         applied_companies=[entry.company for entry in applied],
     )
-    report: LetterReport = checker.check(facts=LetterFacts.from_folder(folder=folder))
+    letter_report: LetterReport = checker.check(facts=LetterFacts.from_folder(folder=folder))
+    cv_errors: list[str] = _cv.check_cv_changes(
+        paths=paths,
+        section_title=settings.application.cv_skills_section,
+        path=folder / _paths.CV_CHANGES_NAME,
+    )
+    report: LetterReport = letter_report.model_copy(update={"errors": [*letter_report.errors, *cv_errors]})
     _io.emit(model=report)
     sys.exit(report.compute_exit_code())
 

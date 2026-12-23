@@ -7,7 +7,10 @@ import base64
 import datetime
 import pathlib
 import re
+import typing
 
+import google.auth.exceptions
+import google.auth.transport
 import google.auth.transport.requests
 import google.oauth2.credentials
 import google_auth_oauthlib.flow
@@ -20,6 +23,8 @@ from bot.model import _job
 from bot.sources import _countries
 
 SCOPES: list[str] = ["https://www.googleapis.com/auth/gmail.readonly"]
+# An OAuth app in "Testing" revokes the refresh token 7 days after gmail-auth (docs/setup-gmail-api.md).
+TOKEN_WARN_AGE: datetime.timedelta = datetime.timedelta(days=6)
 JOB_URL: str = "https://www.linkedin.com/jobs/view/{linkedin_id}/"
 JOB_LINK: re.Pattern[str] = re.compile(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/(?:comm/)?jobs/view/(\d+)")
 SEPARATOR: re.Pattern[str] = re.compile(r"^[-_=]{5,}$")
@@ -58,12 +63,29 @@ class GmailBody(_vocabulary.WireModel):
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class GmailHeader(_vocabulary.WireModel):
+    """Docu"""
+
+    name: str
+    value: str
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 class GmailPart(_vocabulary.WireModel):
     """Docu"""
 
     mime_type: str
+    headers: list[GmailHeader] = []
     body: GmailBody = GmailBody()
     parts: list[GmailPart] = []
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def search_header(self, name: str) -> str | None:
+        """Docu"""
+        for header in self.headers:
+            if header.name.casefold() == name.casefold():
+                return header.value
+        return None
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     def search_text(self) -> str | None:
@@ -85,6 +107,7 @@ class GmailMessage(_vocabulary.WireModel):
 
     id: str
     internal_date: int
+    snippet: str | None = None
     payload: GmailPart
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -139,6 +162,30 @@ class TokenResult(_vocabulary.BaseModel):
     """Docu"""
 
     token: pathlib.Path
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class GmailCheckResult(_vocabulary.BaseModel):
+    """Docu"""
+
+    status: _vocabulary.GmailTokenStatus
+    detail: str
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def compute_exit_code(self) -> int:
+        """Docu"""
+        match self.status:
+            case _vocabulary.GmailTokenStatus.ok | _vocabulary.GmailTokenStatus.expires_soon:
+                return 0
+            case _vocabulary.GmailTokenStatus.needs_owner:
+                return 2
+            case _ as unreachable:  # pragma: no cover
+                typing.assert_never(unreachable)
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class GmailLoginError(RuntimeError):
+    """Docu"""
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -261,17 +308,54 @@ def build_job(*, entry: AlertEntry, received: datetime.date, scraped_at: datetim
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-def configure_credentials(*, settings: _config.GmailSettings) -> google.oauth2.credentials.Credentials:
+def configure_credentials(
+    *, settings: _config.GmailSettings, request: google.auth.transport.Request
+) -> google.oauth2.credentials.Credentials:
     """Docu"""
     if not settings.token.exists():
-        raise RuntimeError(f"Gmail token missing, run `uv run gmail-auth` first: {settings.token=}")
+        raise GmailLoginError(f"Gmail token missing, run `uv run gmail-auth` first: {settings.token=}")
 
     out: google.oauth2.credentials.Credentials = (
         google.oauth2.credentials.Credentials.from_authorized_user_file(str(settings.token), SCOPES)
     )
     if out.expired and out.refresh_token:
-        out.refresh(google.auth.transport.requests.Request())
-        _io.write_text_atomic(path=settings.token, text=out.to_json())
+        # The refreshed access token is not written back: the token file's mtime stays the time of the
+        # last gmail-auth, which gmail-check reads (TOKEN_WARN_AGE).
+        try:
+            out.refresh(request)
+        except google.auth.exceptions.RefreshError as exc:
+            raise GmailLoginError(f"Gmail login expired or revoked, run `uv run gmail-auth`: {exc}") from exc
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def check_token(
+    *, settings: _config.GmailSettings, request: google.auth.transport.Request, now: datetime.datetime
+) -> GmailCheckResult:
+    """Docu"""
+    try:
+        configure_credentials(settings=settings, request=request)
+    except GmailLoginError as exc:
+        return GmailCheckResult(status=_vocabulary.GmailTokenStatus.needs_owner, detail=str(exc))
+
+    written: datetime.datetime = datetime.datetime.fromtimestamp(
+        settings.token.stat().st_mtime, tz=datetime.UTC
+    )
+    token_age: datetime.timedelta = now - written
+    loguru.logger.info(f"{written=} {token_age=}")
+    if token_age >= TOKEN_WARN_AGE:
+        out: GmailCheckResult = GmailCheckResult(
+            status=_vocabulary.GmailTokenStatus.expires_soon,
+            detail=(
+                f"Gmail login expires within a day (gmail-auth {token_age.days} days ago),"
+                " run `uv run gmail-auth`"
+            ),
+        )
+    else:
+        out = GmailCheckResult(
+            status=_vocabulary.GmailTokenStatus.ok,
+            detail=f"Gmail login ok (gmail-auth {token_age.days} days ago)",
+        )
     return out
 
 
@@ -334,7 +418,9 @@ def main() -> None:
     settings: _config.Settings = _config.Settings.configure_from_toml(path=paths.settings_toml())
     search_config: _config.SearchConfig = _config.SearchConfig.configure_from_toml(path=paths.search_toml())
 
-    credentials: google.oauth2.credentials.Credentials = configure_credentials(settings=settings.gmail)
+    credentials: google.oauth2.credentials.Credentials = configure_credentials(
+        settings=settings.gmail, request=google.auth.transport.requests.Request()
+    )
     service: googleapiclient.discovery.Resource = googleapiclient.discovery.build(
         "gmail", "v1", credentials=credentials, cache_discovery=False
     )
@@ -376,3 +462,21 @@ def auth_main() -> None:
     credentials: google.oauth2.credentials.Credentials = flow.run_local_server(port=0)
     _io.write_text_atomic(path=settings.gmail.token, text=credentials.to_json())
     _io.emit(model=TokenResult(token=settings.gmail.token))
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def check_main() -> None:
+    """Docu"""
+    _io.configure_logger()
+    parser: argparse.ArgumentParser = _io.create_parser(
+        description="Check the Gmail login: exit 2 if the owner must run gmail-auth."
+    )
+    args: argparse.Namespace = parser.parse_args()
+    paths: _paths.Paths = _paths.Paths(root=args.root, date=args.date)
+    settings: _config.Settings = _config.Settings.configure_from_toml(path=paths.settings_toml())
+
+    result: GmailCheckResult = check_token(
+        settings=settings.gmail, request=google.auth.transport.requests.Request(), now=_io.compute_now()
+    )
+    _io.emit(model=result)
+    raise SystemExit(result.compute_exit_code())

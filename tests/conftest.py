@@ -15,6 +15,7 @@ JOB: dict[str, pydantic.JsonValue] = {
     "url": "https://www.linkedin.com/jobs/view/1/",
     "title": "Data Scientist",
     "company": "Acme",
+    "location": "Berlin",
     "posted_at": "2026-12-07",
     "scraped_at": "2026-12-07T08:00:00+00:00",
 }
@@ -28,6 +29,7 @@ RANKED_JOB: dict[str, pydantic.JsonValue] = {
     "reasoning": "Fits.",
     "matching_points": [],
     "gaps": [],
+    "location_fit": {"kind": "in_area", "evidence": "Berlin"},
     "rank": 1,
     "slot": "top",
 }

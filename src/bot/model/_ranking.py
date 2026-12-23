@@ -21,6 +21,14 @@ class LanguageRequirement(_vocabulary.BaseModel):
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class LocationFit(_vocabulary.BaseModel):
+    """Docu"""
+
+    kind: _vocabulary.LocationFitKind
+    evidence: str = pydantic.Field(description="verbatim quote from the job's location or description")
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 class ScoredJob(_vocabulary.BaseModel):
     """Docu"""
 
@@ -33,6 +41,10 @@ class ScoredJob(_vocabulary.BaseModel):
     reasoning: str = pydantic.Field(description="2-3 sentences")
     matching_points: list[str]
     gaps: list[str]
+    # Rankings written before the location rule (2026-12-23) have none; verify-ranking requires it.
+    location_fit: LocationFit | None = pydantic.Field(
+        default=None, description="required for every top and reserve job"
+    )
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -45,11 +57,18 @@ class Exclusion(_vocabulary.BaseModel):
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class AgentScoredJob(ScoredJob):
+    """Docu"""
+
+    location_fit: LocationFit
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 class AgentRanking(_vocabulary.BaseModel):
     """Docu"""
 
-    top: list[ScoredJob]
-    reserve: list[ScoredJob]
+    top: list[AgentScoredJob]
+    reserve: list[AgentScoredJob]
     excluded: list[Exclusion]
 
 

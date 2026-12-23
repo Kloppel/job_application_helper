@@ -104,6 +104,10 @@ class LinkedinSession(_vocabulary.BaseModel, frozen=True):
                     LOGIN_URL, wait_until="domcontentloaded", timeout=self.settings.page_timeout_s * 1_000
                 )
 
+            if not self._is_logged_in(page=page):
+                # The only time the bot Chrome comes to the front: the owner has to log in by hand.
+                page.bring_to_front()
+                _chrome.activate_chrome(settings=self.settings)
             deadline: float = time.monotonic() + self.login_timeout_s
             while not self._is_logged_in(page=page) and time.monotonic() < deadline:
                 # Login, CAPTCHA, 2FA and checkpoints are the owner's: the tool only waits.

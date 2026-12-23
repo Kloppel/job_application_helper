@@ -24,6 +24,7 @@ DETAILS_URL: str = f"{API_URL}/pc/v4/jobdetails/{{encoded_refnr}}"
 PAGE_URL: str = "https://www.arbeitsagentur.de/jobsuche/jobdetail/{refnr}"
 API_KEY: str = "jobboerse-jobsuche"
 OFFER_TYPE_JOBS: str = "1"
+REMOTE_KEYWORD: str = "remote"
 # jobdetails cuts stellenangebotsBeschreibung at 10,000 characters; the mark tells the agents.
 DESCRIPTION_LIMIT: int = 10_000
 CUT_MARK: str = " […]"
@@ -60,6 +61,7 @@ class BaPosting(_vocabulary.WireModel):
     firma: str
     stellenlokationen: list[BaLocation] = []
     veroeffentlichungszeitraum: BaPeriod
+    homeofficemoeglich: bool = False
     externe_url: str | None = pydantic.Field(default=None, alias="externeURL")
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -122,19 +124,28 @@ class BaClient(_vocabulary.BaseModel, arbitrary_types_allowed=True):
         return out
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    def search_page(self, *, query: str, days: int, page: int, page_size: int) -> BaSearchPage:
+    def search_postings(
+        self,
+        *,
+        query: str,
+        days: int,
+        config: _config.ArbeitsagenturConfig,
+        location: _config.LocationConfig | None,
+    ) -> list[BaPosting]:
         """Docu"""
-        fields: dict[str, str] = {
-            "was": query,
-            "veroeffentlichtseit": str(days),
-            "angebotsart": OFFER_TYPE_JOBS,
-            "page": str(page),
-            "size": str(page_size),
-        }
-        response: urllib3.BaseHTTPResponse = self.http.request("GET", SEARCH_URL, fields=fields)
-        if response.status != 200:
-            raise RuntimeError(f"Arbeitsagentur search failed: {response.status=} {query=} {page=}")
-        out: BaSearchPage = BaSearchPage.model_validate_json(response.data)
+        out: list[BaPosting] = []
+        for page in range(1, config.max_pages + 1):
+            fields: dict[str, str] = build_search_fields(
+                query=query, days=days, page=page, page_size=config.page_size, location=location
+            )
+            response: urllib3.BaseHTTPResponse = self.http.request("GET", SEARCH_URL, fields=fields)
+            if response.status != 200:
+                raise RuntimeError(f"Arbeitsagentur search failed: {response.status=} {fields=}")
+            search_page: BaSearchPage = BaSearchPage.model_validate_json(response.data)
+            out.extend(search_page.ergebnisliste)
+            loguru.logger.info(f"{fields=} {len(search_page.ergebnisliste)=} {search_page.max_ergebnisse=}")
+            if page * config.page_size >= search_page.max_ergebnisse:
+                break
         return out
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -150,6 +161,37 @@ class BaClient(_vocabulary.BaseModel, arbitrary_types_allowed=True):
         job_details: BaJobDetails = BaJobDetails.model_validate_json(response.data)
         out: str | None = build_description(raw_description=job_details.stellenangebots_beschreibung)
         return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def build_search_fields(
+    *, query: str, days: int, page: int, page_size: int, location: _config.LocationConfig | None
+) -> dict[str, str]:
+    """Docu"""
+    out: dict[str, str] = {
+        "was": query,
+        "veroeffentlichtseit": str(days),
+        "angebotsart": OFFER_TYPE_JOBS,
+        "page": str(page),
+        "size": str(page_size),
+    }
+    if location is not None:
+        out.update({"wo": location.place, "umkreis": str(location.radius_km)})
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def select_postings(
+    *, nearby: list[BaPosting], nationwide: list[BaPosting], remote: list[BaPosting]
+) -> dict[str, BaPosting]:
+    """Docu"""
+    # arbeitszeit=ho (documented "Heim-/Telearbeit") finds 0 postings on 2026-12-23, and the homeoffice
+    # filter rejects every value tried; the search result's homeofficemoeglich flag stands in (8/58 postings).
+    home_office: list[BaPosting] = [x for x in nationwide if x.homeofficemoeglich]
+    out: dict[str, BaPosting] = {}
+    for posting in [*nearby, *home_office, *remote]:
+        out.setdefault(posting.referenznummer, posting)
+    return out
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -212,22 +254,25 @@ def build_job(
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 def collect_postings(
-    *, client: BaClient, config: _config.ArbeitsagenturConfig, days: int
+    *, client: BaClient, search_config: _config.SearchConfig, days: int
 ) -> dict[str, BaPosting]:
     """Docu"""
+    config: _config.ArbeitsagenturConfig = search_config.arbeitsagentur
     out: dict[str, BaPosting] = {}
     for query in config.queries:
-        for page in range(1, config.max_pages + 1):
-            search_page: BaSearchPage = client.search_page(
-                query=query, days=days, page=page, page_size=config.page_size
-            )
-            for posting in search_page.ergebnisliste:
-                out.setdefault(posting.referenznummer, posting)
-            loguru.logger.info(
-                f"{query=} {page=} {len(search_page.ergebnisliste)=} {search_page.max_ergebnisse=}"
-            )
-            if page * config.page_size >= search_page.max_ergebnisse:
-                break
+        nearby: list[BaPosting] = client.search_postings(
+            query=query, days=days, config=config, location=search_config.location
+        )
+        nationwide: list[BaPosting] = client.search_postings(
+            query=query, days=days, config=config, location=None
+        )
+        # "AI Engineer remote" finds 28 postings, 16 of them without the homeofficemoeglich flag (2026-12-23).
+        remote: list[BaPosting] = client.search_postings(
+            query=f"{query} {REMOTE_KEYWORD}", days=days, config=config, location=None
+        )
+        selected: dict[str, BaPosting] = select_postings(nearby=nearby, nationwide=nationwide, remote=remote)
+        for refnr, posting in selected.items():
+            out.setdefault(refnr, posting)
     return out
 
 
@@ -268,7 +313,7 @@ def main() -> None:
     client: BaClient = BaClient.create_client()
 
     postings: dict[str, BaPosting] = collect_postings(
-        client=client, config=search_config.arbeitsagentur, days=args.days
+        client=client, search_config=search_config, days=args.days
     )
     scraped_at: datetime.datetime = datetime.datetime.now().astimezone()
     # A multi-day run finds about N times as many postings.

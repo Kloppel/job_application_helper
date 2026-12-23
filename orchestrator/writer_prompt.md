@@ -36,17 +36,17 @@ Replace in the copy:
   website; the company name alone if no address can be found. The company name must appear exactly as in `company`.
 - `\opening{…}`: a named contact if the posting gives one ("Dear Ms Example," / "Sehr geehrte Frau Example,"),
   otherwise "Dear Hiring Team," (English) or "Sehr geehrte Damen und Herren," (German).
-- The body: 7–9 paragraphs, **450–650 words**, at most 2 pages. Keep the structure of the sample:
+- The body: 5–6 paragraphs, **300–340 words of body text**, **exactly 1 page** (`check-letter` rejects a second
+  page; a full page holds about 430 words as `check-letter` counts them, about 390 of body text plus about 40 of
+  header and footer, German ones fewer; it requires at least 280). The sample is longer; keep its order, shortened:
   1. motivation for this specific role,
-  2. main research/work experience,
-  3. key methods,
-  4. further experience,
-  5. tools,
-  6. why this company and role (address the gaps honestly),
-  7. communication and collaboration,
-  8. closing (availability, invitation to talk).
+  2. main research/work experience and the key methods,
+  3. further experience and tools,
+  4. why this company and role (address the gaps honestly),
+  5. communication, availability and an invitation to talk.
   Pick the profile points that match the **requirements in the posting** and name each connection explicitly
-  ("You ask for X; in my work at Y I …").
+  ("You ask for X; in my work at Y I …"). For the current job, follow the focus that `data/profile.md` names: lead
+  with that project, unless the profile names a posting for which another project leads.
 - `\closing{…}`: "Kind regards," (English) or "Mit freundlichen Grüßen" (German).
 
 Language: the ranking entry's `letter_language` (`de` → German, `en` → English); the generated preamble already
@@ -75,10 +75,57 @@ research roles), copy it into this folder with `cp <root>/resources/<file> .` (t
 add it to `## Files`. Never attach a document whose name starts with an entry of `[application] never_attach` in
 `config/settings.toml`; name it under "Still to add by the owner" instead.
 
-## 4. Answer
+## 4. `recruiter_message.txt`
 
-The pipeline compiles the letter and runs `check-letter` after you. If a check fails, you get its errors in this
-same session; fix exactly those and answer again.
+Write the note the owner sends a recruiter after applying, in the letter language, after this template:
+
+> Hi NAME, I am inspired by the COMPANY's impact in/mission to X! I applied for the ROLE position and would love to
+> chat about what the team is looking for and how I could contribute to your growth.
+
+German letter → the same note in German ("Hallo NAME, …"). COMPANY is `company` and ROLE the exact `title` from
+`job_posting.json`, character for character. X is a concrete mission or impact of the company that you read in the
+posting or on the company website; invent nothing. Keep the word `NAME` as it is (the owner fills it in), leave no
+other placeholder, and stay at **300 characters or fewer** (LinkedIn's limit for a connection note). Plain text, no
+LaTeX escapes. `check-letter` checks it together with the letter.
+
+## 5. `cv_changes.json` (CV Changes for the Job CV)
+
+ATS portals score a CV by the posting's keywords. Propose **CV Changes** for the skills section of the Master CV
+(`<root>/resources/cv/CV.tex`, the `\cvsection` named in `[application] cv_skills_section` of `config/settings.toml`):
+add a skill term the posting asks for, or remove one that does not fit this role. Read the Master CV; never change it.
+Only the skills section changes: the bullet points of jobs and projects stay as they are.
+
+Write `cv_changes.json` into this folder:
+
+```json
+{
+  "keywords": ["Python", "Apache Airflow", "Kubernetes"],
+  "changes": [
+    {"action": "add", "term": "Apache Airflow", "group": "Cloud, MLOps & Deployment",
+     "evidence": "<verbatim quote from data/profile.md>"},
+    {"action": "remove", "term": "GraphRAG", "group": "GenAI, LLMs & Agentic Systems", "evidence": null}
+  ]
+}
+```
+
+- `keywords`: the posting's keywords an ATS looks for (skills, tools, methods), as written in the posting.
+- `term`: plain text (no LaTeX, no braces, no `|`); `group`: the `\cvlead{…}` group as plain text (`&`, not `\&`).
+- Every **added** term needs `evidence`: a verbatim quote from `data/profile.md` that shows the owner has the skill.
+  A keyword without such a fact is **not** added; list it in `gaps` instead.
+- Remove only terms that are in that group of the Master CV; add only terms that are not yet in the skills section.
+- No changes is a valid answer (`"changes": []`).
+
+`check-letter` rejects changes without evidence or outside the skills section. After it passes, the pipeline builds
+`CV_diff.pdf` (removed terms red and struck through, added terms green) and `keyword_score.json` (share of the
+keywords in the CV text before and after the changes). The merged PDF still uses `CV.pdf`.
+
+## 6. Answer
+
+After you, a humanizer pass (skill `humanizer:humanizer`) rewrites AI-sounding phrasing in the letter body and in
+`recruiter_message.txt`; then the pipeline compiles the letter and runs `check-letter` (it also checks
+`cv_changes.json`). Write plainly anyway: no "not X but Y" contrasts, no stock phrases, no inflated claims. If a check
+fails, you get its errors in this same session; read the letter again (the humanizer has changed it), fix exactly
+those errors and answer again.
 
 Answer with the JSON result:
 - `posting_status`: `open`, `closed` (no longer accepting applications, or the deadline has passed) or `unknown`
@@ -89,5 +136,5 @@ Answer with the JSON result:
 - `missing_documents`: what the posting asks for that the owner must supply (e.g. salary expectation),
 - `recipient_source`: where the address came from (posting, company website URL, or
   "not found, company name only"),
-- `gaps`: the posting's requirements the profile does not show,
+- `gaps`: the posting's requirements the profile does not show (also keywords without evidence for a CV Change),
 - `notes`: 1–3 sentences on what the owner must still check or add.

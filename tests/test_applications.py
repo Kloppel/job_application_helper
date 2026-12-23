@@ -33,8 +33,18 @@ TEXT_DE: str = (
     "und mit dem Team an den Aufgaben arbeiten möchte. Ich habe in der Forschung die Methoden gelernt, "
     "die Sie suchen, und bin auch im Umgang mit den Daten sicher.\nMit freundlichen Grüßen\nAlex Example"
 )
+MESSAGE_EN: str = (
+    "Hi NAME, I am inspired by Example Labs' mission to make lab data useful! I applied for the "
+    "Data Scientist (m/w/d) position and would love to chat about what the team is looking for and how I "
+    "could contribute to your growth."
+)
+MESSAGE_DE: str = (
+    "Hallo NAME, ich habe mich bei Example Labs auf die Stelle Data Scientist (m/w/d) beworben und würde "
+    "gern mit Ihnen über das Team und die Aufgaben sprechen."
+)
 A4: _applications.PageSize = _applications.PageSize(width=595.28, height=841.89)
 BUILD_LOG_OK: str = "This is pdfTeX\nOutput written on MotLet.pdf (1 page).\n"
+MASTER_TEX: str = "\\documentclass{article}\n\\cvsection{SKILLS}\n\\cvlead{Tools} Python\n"
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -59,7 +69,9 @@ def _build_application_settings() -> _config.ApplicationSettings:
         template_leftovers=["Example Corp", "Sampleville"],
         max_merged_mb=5.0,
         min_words=20,
-        max_pages=2,
+        max_pages=1,
+        cv_skills_section="SKILLS",
+        tex_bin=pathlib.Path("/Library/TeX/texbin"),
     )
     return out
 
@@ -72,13 +84,18 @@ def _check(
     tex: str,
     page_sizes: list[_applications.PageSize] | None = None,
     build_log: str = BUILD_LOG_OK,
+    recruiter_message: str | None = MESSAGE_EN,
 ) -> _applications.LetterReport:
     """Docu"""
     checker: _applications.LetterChecker = _applications.LetterChecker(
         job=job, application=_build_application_settings(), applied_companies=["Other Corp", "AB"]
     )
     facts: _applications.LetterFacts = _applications.LetterFacts(
-        tex=tex, text=text, page_sizes=page_sizes if page_sizes is not None else [A4], build_log=build_log
+        tex=tex,
+        text=text,
+        page_sizes=page_sizes if page_sizes is not None else [A4],
+        build_log=build_log,
+        recruiter_message=recruiter_message,
     )
     out: _applications.LetterReport = checker.check(facts=facts)
     return out
@@ -90,6 +107,7 @@ class CleanCase(typing.NamedTuple):
 
     text: str
     tex: str
+    recruiter_message: str
     expected: _applications.LetterReport
 
 
@@ -97,16 +115,14 @@ clean_cases: list[CleanCase] = [
     CleanCase(
         text=TEXT_EN,
         tex=TEX_EN,
-        expected=_applications.LetterReport(
-            errors=[], warnings=["letter has 67 words, the target is 450-650"], words=67, pages=1
-        ),
+        recruiter_message=MESSAGE_EN,
+        expected=_applications.LetterReport(errors=[], warnings=[], words=67, pages=1),
     ),
     CleanCase(
         text=TEXT_DE,
         tex=TEX_DE,
-        expected=_applications.LetterReport(
-            errors=[], warnings=["letter has 66 words, the target is 450-650"], words=66, pages=1
-        ),
+        recruiter_message=MESSAGE_DE,
+        expected=_applications.LetterReport(errors=[], warnings=[], words=66, pages=1),
     ),
 ]
 
@@ -114,7 +130,9 @@ clean_cases: list[CleanCase] = [
 @pytest.mark.parametrize("case", clean_cases)
 def test_letter_without_findings_passes(case: CleanCase, example_job: _job.Job) -> None:
     """Docu"""
-    report: _applications.LetterReport = _check(job=example_job, text=case.text, tex=case.tex)
+    report: _applications.LetterReport = _check(
+        job=example_job, text=case.text, tex=case.tex, recruiter_message=case.recruiter_message
+    )
     assert report == case.expected
 
 
@@ -170,8 +188,11 @@ page_cases: list[PageCase] = [
         page_sizes=[_applications.PageSize(width=612.0, height=792.0)],
         expected=["letter is not A4: 612 x 792 pt"],
     ),
-    PageCase(page_sizes=[A4, A4, A4], expected=["letter PDF has 3 pages, allowed are 1-2"]),
-    PageCase(page_sizes=[], expected=["letter PDF has 0 pages, allowed are 1-2"]),
+    PageCase(
+        page_sizes=[A4, A4],
+        expected=["letter PDF has 2 pages, the limit is 1: shorten the letter (now 67 words)"],
+    ),
+    PageCase(page_sizes=[], expected=["letter PDF has no pages"]),
 ]
 
 
@@ -190,7 +211,9 @@ def test_umlaut_built_from_accent_is_an_error(example_job: _job.Job) -> None:
     text: str = TEXT_DE.replace("für", "fu¨r")
     assert "fu¨r" in text
 
-    report: _applications.LetterReport = _check(job=example_job, text=text, tex=TEX_DE)
+    report: _applications.LetterReport = _check(
+        job=example_job, text=text, tex=TEX_DE, recruiter_message=MESSAGE_DE
+    )
     assert report.errors == [
         "umlauts are built from accent + letter (use T1 fonts): ['u¨']",
         "umlaut words of the .tex are missing in the PDF text: ['für']",
@@ -204,7 +227,9 @@ def test_transliterated_german_is_an_error(example_job: _job.Job) -> None:
     tex: str = TEX_DE.replace("über", "ueber").replace("möchte", "moechte")
     assert "ueber" in text
 
-    report: _applications.LetterReport = _check(job=example_job, text=text, tex=tex)
+    report: _applications.LetterReport = _check(
+        job=example_job, text=text, tex=tex, recruiter_message=MESSAGE_DE
+    )
     assert report.errors == ["German letter spells umlauts as ae/oe/ue/ss: ['moechte', 'ueber']"]
 
 
@@ -212,7 +237,9 @@ def test_transliterated_german_is_an_error(example_job: _job.Job) -> None:
 def test_german_letter_without_salutation_is_an_error(example_job: _job.Job) -> None:
     """Docu"""
     text: str = TEXT_DE.replace("Sehr geehrte Damen und Herren,", "Hallo,")
-    report: _applications.LetterReport = _check(job=example_job, text=text, tex=TEX_DE)
+    report: _applications.LetterReport = _check(
+        job=example_job, text=text, tex=TEX_DE, recruiter_message=MESSAGE_DE
+    )
     assert report.errors == ["German letter lacks 'Sehr geehrte'"]
 
 
@@ -226,6 +253,7 @@ def test_english_text_for_a_german_ranking_is_an_error(example_job: _job.Job) ->
         "German letter lacks 'Betreff'",
         "German letter lacks 'Sehr geehrte'",
         "German letter lacks 'Mit freundlichen Grüßen'",
+        "recruiter message is written in en, the letter in de",
     ]
 
 
@@ -266,6 +294,138 @@ def test_content_problems_are_errors(case: ContentCase, example_job: _job.Job) -
     """Docu"""
     report: _applications.LetterReport = _check(job=example_job, text=case.text, tex=TEX_EN)
     assert report.errors == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class MessageCase(typing.NamedTuple):
+    """Docu"""
+
+    recruiter_message: str | None
+    expected: list[str]
+
+
+message_cases: list[MessageCase] = [
+    MessageCase(recruiter_message=None, expected=["recruiter_message.txt is missing"]),
+    MessageCase(
+        recruiter_message=MESSAGE_EN + " " + "y" * (301 - 223 - 1),
+        expected=["recruiter message has 301 characters, at most 300 are allowed"],
+    ),
+    MessageCase(
+        recruiter_message=(
+            "Hi NAME, I am inspired by your mission to make lab data useful! I applied for the "
+            "Data Scientist (m/w/d) position and would love to chat about what the team is looking for "
+            "and how I could contribute to your growth."
+        ),
+        expected=["recruiter message lacks the company name: 'Example Labs'"],
+    ),
+    MessageCase(
+        recruiter_message=(
+            "Hi NAME, I am inspired by Example Labs' mission to make lab data useful! I applied for the "
+            "Data Scientist position and would love to chat about what the team is looking for and how I "
+            "could contribute to your growth."
+        ),
+        expected=["recruiter message lacks the exact job title: 'Data Scientist (m/w/d)'"],
+    ),
+    MessageCase(
+        recruiter_message=(
+            "Hi Anna, I am inspired by Example Labs' mission to make lab data useful! I applied for the "
+            "Data Scientist (m/w/d) position and would love to chat about what the team is looking for "
+            "and how I could contribute to your growth."
+        ),
+        expected=["recruiter message lacks the placeholder NAME"],
+    ),
+    MessageCase(
+        recruiter_message=(
+            "Hi NAME, I am inspired by Example Labs' mission to X! I applied for the "
+            "Data Scientist (m/w/d) position and would love to chat about what the team is looking for "
+            "and how I could contribute to your growth."
+        ),
+        expected=["placeholders in the recruiter message: ['X']"],
+    ),
+    MessageCase(
+        recruiter_message=(
+            "Hi NAME at COMPANY, I am inspired by Example Labs' mission to make lab data useful! I applied "
+            "for the Data Scientist (m/w/d) position and would love to chat about what the team is looking "
+            "for and how I could contribute to your growth."
+        ),
+        expected=["placeholders in the recruiter message: ['COMPANY']"],
+    ),
+]
+
+
+@pytest.mark.parametrize("case", message_cases)
+def test_recruiter_message_problems_are_errors(case: MessageCase, example_job: _job.Job) -> None:
+    """Docu"""
+    assert len(MESSAGE_EN) == 223
+    report: _applications.LetterReport = _check(
+        job=example_job, text=TEXT_EN, tex=TEX_EN, recruiter_message=case.recruiter_message
+    )
+    assert report.errors == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class MessageLanguageCase(typing.NamedTuple):
+    """Docu"""
+
+    text: str
+    tex: str
+    recruiter_message: str
+    expected: list[str]
+
+
+message_language_cases: list[MessageLanguageCase] = [
+    MessageLanguageCase(
+        text=TEXT_DE,
+        tex=TEX_DE,
+        recruiter_message=MESSAGE_EN,
+        expected=["recruiter message is written in en, the letter in de"],
+    ),
+    MessageLanguageCase(
+        text=TEXT_EN,
+        tex=TEX_EN,
+        recruiter_message=MESSAGE_DE,
+        expected=["recruiter message is written in de, the letter in en"],
+    ),
+    MessageLanguageCase(
+        text=TEXT_EN,
+        tex=TEX_EN,
+        recruiter_message="Hi NAME: Example Labs, Data Scientist (m/w/d). Chat?",
+        expected=["recruiter message language is unclear, the letter is in en"],
+    ),
+]
+
+
+@pytest.mark.parametrize("case", message_language_cases)
+def test_recruiter_message_in_another_language_than_the_letter_is_an_error(
+    case: MessageLanguageCase, example_job: _job.Job
+) -> None:
+    """Docu"""
+    report: _applications.LetterReport = _check(
+        job=example_job, text=case.text, tex=case.tex, recruiter_message=case.recruiter_message
+    )
+    assert report.errors == case.expected
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_placeholder_word_inside_company_and_title_is_no_placeholder(example_job: _job.Job) -> None:
+    """Docu"""
+    job: _job.Job = example_job.model_copy(
+        update={"company": "COMPANY X Labs", "title": "Data Scientist ROLE X"}
+    )
+    recruiter_message: str = (
+        "Hi NAME, I am inspired by COMPANY X Labs' mission to make lab data useful! I applied for the "
+        "Data Scientist ROLE X position and would love to chat about what the team is looking for."
+    )
+    assert "X" in job.company.split()
+    assert "ROLE" in job.title.split()
+
+    report: _applications.LetterReport = _check(
+        job=job, text=TEXT_EN, tex=TEX_EN, recruiter_message=recruiter_message
+    )
+    assert report.errors == [
+        "company name is missing: 'COMPANY X Labs'",
+        "exact job title is missing: 'Data Scientist ROLE X'",
+    ]
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -344,7 +504,8 @@ def _build_root(
     paths.latex_sample_dir().mkdir(parents=True)
     (paths.latex_sample_dir() / "main.tex").write_text("\\documentclass[11pt]{brownletter}\n\\name{Alex}\n")
     (paths.latex_sample_dir() / "brownletter.cls").write_text("% class\n")
-    paths.resources_dir().mkdir()
+    (paths.resources_dir() / "cv").mkdir(parents=True)
+    paths.master_cv_tex().write_text(MASTER_TEX, encoding="utf-8")
     write_blank_pdf(path=paths.resources_dir() / "CV.pdf", pages=2)
     _job.save_jobs(path=paths.raw_jobs(), jobs=[job])
     ranking: _ranking.Ranking = _ranking.Ranking(
@@ -388,6 +549,7 @@ def _prepare(
         paths=paths, settings=_build_settings(), rank=1
     )
     write_blank_pdf(path=out.tex.with_suffix(".pdf"), pages=1)
+    (out.folder / "recruiter_message.txt").write_text(MESSAGE_EN, encoding="utf-8")
     return out
 
 
@@ -410,6 +572,7 @@ def test_prepare_application_creates_the_folder(
     assert prepared.folder == folder
     assert sorted(path.name for path in folder.iterdir()) == [
         "CV.pdf",
+        "Master_CV.tex",
         "MotLet_Example-Labs_Data_Scientist.tex",
         "brownletter.cls",
         "job_posting.json",
@@ -429,6 +592,7 @@ def test_prepare_application_creates_the_folder(
         "- MotLet_Example-Labs_Data_Scientist.pdf\n"
         "- CV.pdf\n"
     )
+    assert (folder / "Master_CV.tex").read_text(encoding="utf-8") == MASTER_TEX
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -481,7 +645,7 @@ def test_finish_application_merges_letter_then_the_writer_documents(
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-def test_finish_application_warns_about_a_pdf_left_out_of_the_merge(
+def test_finish_application_warns_about_a_pdf_left_out_of_the_merge_but_not_the_cv_diff(
     tmp_path: pathlib.Path,
     example_job: _job.Job,
     ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
@@ -491,6 +655,7 @@ def test_finish_application_warns_about_a_pdf_left_out_of_the_merge(
     prepared: _applications.PreparedApplication = _prepare(
         root=tmp_path, job=example_job, ranked_job=ranked_job_factory(), write_blank_pdf=write_blank_pdf
     )
+    write_blank_pdf(path=prepared.folder / "CV_diff.pdf", pages=1)
     writer_result: _writer.WriterResult = _build_writer_result(documents=[], missing_documents=[])
     assert (prepared.folder / "CV.pdf").exists()
 
@@ -584,3 +749,23 @@ def test_finish_application_rejects_a_never_attach_document(
         warnings=[],
     )
     assert not (prepared.folder / "Application_Example-Labs_Data_Scientist_merged.pdf").exists()
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_finish_application_reports_missing_recruiter_message(
+    tmp_path: pathlib.Path,
+    example_job: _job.Job,
+    ranked_job_factory: typing.Callable[..., _ranking.RankedJob],
+    write_blank_pdf: typing.Callable[..., None],
+) -> None:
+    """Docu"""
+    prepared: _applications.PreparedApplication = _prepare(
+        root=tmp_path, job=example_job, ranked_job=ranked_job_factory(), write_blank_pdf=write_blank_pdf
+    )
+    (prepared.folder / "recruiter_message.txt").unlink()
+    writer_result: _writer.WriterResult = _build_writer_result(documents=["CV.pdf"], missing_documents=[])
+
+    report: _report.CheckReport = _applications.finish_application(
+        folder=prepared.folder, settings=_build_settings(), writer_result=writer_result
+    )
+    assert report == _report.CheckReport(errors=["recruiter_message.txt is missing"], warnings=[])

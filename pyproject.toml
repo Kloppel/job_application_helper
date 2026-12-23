@@ -1,6 +1,6 @@
 [project]
 name = "bewerbungen-bot"
-version = "2026.12.1"
+version = "2026.12.7"
 description = "Automated job search and application preparation pipeline"
 readme = "AGENTS.md"
 requires-python = ">=3.13,<3.14"
@@ -15,6 +15,7 @@ dependencies = [
     "pypdf>=6.20.0",
     "trafilatura>=2.3.1",
     "urllib3>=2.8.0",
+    "websockets>=17.4",
 ]
 
 [project.scripts]
@@ -23,6 +24,7 @@ linkedin-enrich = "bot.browser._linkedin_enrich:main"
 company-enrich = "bot.browser._company_enrich:main"
 collect-ba = "bot.sources._arbeitsagentur:main"
 gmail-auth = "bot.sources._gmail_alerts:auth_main"
+gmail-check = "bot.sources._gmail_alerts:check_main"
 collect-alerts = "bot.sources._gmail_alerts:main"
 merge-jobs = "bot.sources._merge:main"
 verify-ranking = "bot.core._ranking:main"
@@ -30,10 +32,17 @@ select-ranking = "bot.core._ranking:select_main"
 prepare-application = "bot.core._applications:prepare_main"
 check-letter = "bot.core._applications:check_main"
 finish-application = "bot.core._applications:finish_main"
+cv-diff = "bot.core._cv:main"
+master-cv-review = "bot.core._master_cv:main"
 merge-pdfs = "bot.core._pdf_merge:main"
+daily-run = "bot.core._daily_run:main"
+review-actions = "bot.core._review_actions:main"
 verify-scrape = "bot.core._verify_jobs:main"
 update-excel = "bot.core._excel:main"
 verify-excel = "bot.core._excel:verify_main"
+collect-status-mails = "bot.sources._status_mails:main"
+apply-status-mails = "bot.core._status_mail_apply:main"
+read-mail-agent = "bot.core._status_mail_apply:agent_main"
 write-verification-log = "bot.core._verification_log:main"
 
 [build-system]

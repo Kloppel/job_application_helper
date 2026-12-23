@@ -29,5 +29,12 @@ never_attach = []
 # Distinctive words of LaTeX_sample/main.tex (company, street, city, job title); check-letter rejects them.
 template_leftovers = ["Example Corp", "Samplestreet", "Sampletown", "Senior Example Engineer"]
 max_merged_mb = 5.0
-min_words = 380
-max_pages = 2
+# A full one-page letter of the template has about 430 words as check-letter counts them (about 390 of body text
+# plus about 40 of header and footer, 2026-12-23); the writer aims at 300-340 words of body text. German words are
+# longer, so the floor stays well below.
+min_words = 280
+max_pages = 1
+# Title of the Master CV's (resources/cv/CV.tex) skills section, as in \cvsection{...}; CV Changes only touch it.
+cv_skills_section = 'TECHNICAL COMPETENCIES \& METHODS'
+# MacTeX's bin folder; the Job CV build puts it on PATH (launchd starts the watcher with a bare PATH).
+tex_bin = "/Library/TeX/texbin"

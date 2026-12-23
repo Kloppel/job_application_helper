@@ -7,7 +7,7 @@ import typing
 import pydantic
 import pytest
 
-from bot.common import _vocabulary
+from bot.common import _config, _vocabulary
 from bot.model import _job
 from bot.sources import _arbeitsagentur
 
@@ -194,3 +194,73 @@ def test_posting_beyond_max_details_is_kept_without_fetching_its_description() -
         "jobdetails not fetched: max_details_per_run=0 reached"
     ]
     assert [job.description for job in jobs] == [None]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_search_around_the_place_sends_wo_and_umkreis() -> None:
+    """Docu"""
+    location: _config.LocationConfig = _config.LocationConfig(place="Berlin", radius_km=50)
+
+    fields: dict[str, str] = _arbeitsagentur.build_search_fields(
+        query="Data Scientist", days=1, page=2, page_size=100, location=location
+    )
+    assert fields == {
+        "was": "Data Scientist",
+        "veroeffentlichtseit": "1",
+        "angebotsart": "1",
+        "page": "2",
+        "size": "100",
+        "wo": "Berlin",
+        "umkreis": "50",
+    }
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def _build_posting(*, refnr: str, ort: str, is_homeoffice: bool) -> _arbeitsagentur.BaPosting:
+    """Docu"""
+    out: _arbeitsagentur.BaPosting = _arbeitsagentur.BaPosting.model_validate(
+        {
+            "referenznummer": refnr,
+            "stellenangebotsTitel": "Data Scientist",
+            "firma": "Acme",
+            "stellenlokationen": [{"adresse": {"ort": ort, "land": "DEUTSCHLAND"}}],
+            "homeofficemoeglich": is_homeoffice,
+            "veroeffentlichungszeitraum": {"von": "2026-12-22"},
+        }
+    )
+    return out
+
+
+def test_nationwide_search_adds_only_postings_with_home_office() -> None:
+    """Docu"""
+    nearby: list[_arbeitsagentur.BaPosting] = [
+        _build_posting(refnr="berlin-office", ort="Berlin", is_homeoffice=False),
+        _build_posting(refnr="berlin-home", ort="Berlin", is_homeoffice=True),
+    ]
+    nationwide: list[_arbeitsagentur.BaPosting] = [
+        _build_posting(refnr="berlin-home", ort="Berlin", is_homeoffice=True),
+        _build_posting(refnr="coburg-office", ort="Ebersdorf bei Coburg", is_homeoffice=False),
+        _build_posting(refnr="munich-home", ort="München", is_homeoffice=True),
+    ]
+
+    postings: dict[str, _arbeitsagentur.BaPosting] = _arbeitsagentur.select_postings(
+        nearby=nearby, nationwide=nationwide, remote=[]
+    )
+    assert list(postings) == ["berlin-office", "berlin-home", "munich-home"]
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def test_remote_search_adds_postings_without_the_home_office_flag() -> None:
+    """Docu"""
+    remote: list[_arbeitsagentur.BaPosting] = [
+        _build_posting(refnr="hamburg-remote", ort="Hamburg", is_homeoffice=False),
+        _build_posting(refnr="munich-home", ort="München", is_homeoffice=True),
+    ]
+    assert not remote[0].homeofficemoeglich
+
+    postings: dict[str, _arbeitsagentur.BaPosting] = _arbeitsagentur.select_postings(
+        nearby=[],
+        nationwide=[_build_posting(refnr="munich-home", ort="München", is_homeoffice=True)],
+        remote=remote,
+    )
+    assert list(postings) == ["munich-home", "hamburg-remote"]

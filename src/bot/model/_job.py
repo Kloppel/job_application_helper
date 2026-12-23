@@ -84,6 +84,16 @@ class Job(_vocabulary.BaseModel):
         out: Job = Job.model_validate(data)
         return out
 
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    def has_quote(self, *, evidence: str) -> bool:
+        """Docu"""
+        # Line breaks of a quote may differ from the posting's, so whitespace runs count as one space.
+        quote: str = " ".join(evidence.split())
+        parts: list[str] = [part for part in [self.location, self.description] if part]
+        text: str = " ".join("\n".join(parts).split())
+        out: bool = bool(quote) and quote in text
+        return out
+
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 def detect_language(*, text: str | None) -> _vocabulary.LanguageCode | None:

@@ -12,7 +12,7 @@ every hard rule again.
 2. `data/applied.json`: earlier applications (`company`, `position`, `status`). Every status except
    `talent_network` (a talent-network registration, not an application) counts as applied. A position
    `"unknown (…)"` blocks every job at that company.
-3. `config/search.toml`: `[region.groups]`, `[languages] owner` (CEFR per language), `[ranking]` (`top_n`,
+3. `config/search.toml`: `[region]` (`countries`, `groups`), `[location]` (`place`, `radius_km`), `[languages] owner` (CEFR per language), `[ranking]` (`top_n`,
    `min_score`, `min_rnd`, `reserve_n`, `max_posting_age_days`), `[filters] exclude_companies`.
 4. `data/jobs/{{DATE}}/raw_jobs.json`: the postings. It can be long: read it completely, in chunks (`offset`/`limit`).
 5. Earlier selections: `data/jobs/<earlier date>/ranking.json` (field `selected`; older files call it `top`)
@@ -29,6 +29,7 @@ every hard rule again.
 | `stale` | `listed_at` more than `max_posting_age_days` days before {{DATE}} (`posted_at` is only the collection date) |
 | `degree` | (a) a PhD position: a role offered to *obtain* a doctorate (doctoral studentship, Doktorand, PhD candidate); (b) any role that *requires* a mathematics (incl. applied mathematics/statistics) or computer science PhD and does not accept physics, a broad field including physics, or related/similar fields ("or equivalent" counts as accepting). Optional or preferred PhDs never exclude. A role that requires an existing PhD is not a PhD position. Other degree mismatches are not exclusions: name them in `gaps` |
 | `language` | the posting *requires* a language at a level above max(owner level, B1); see below |
+| `location` | the job breaks the location rule below; quote the job's `location` (or the description's place of work) as `evidence` |
 | `profile_mismatch` | the actual work lies in a domain that `data/profile.md` lists as not interesting, or needs professional expertise the profile does not have (teaching or introductory exposure is not expertise; a general degree does not establish a specialism). Judge the duties, not the employer's sector: a general data-science role at a company of an excluded sector can fit. For title-only jobs exclude clear mismatches only |
 
 ## Language rule
@@ -45,18 +46,32 @@ if no level is named), `is_required` (false for nice-to-have) and a quote as `ev
 
 List the exclusions you actually found, with evidence; do not list every low-scoring job.
 
+## Location rule
+
+A job is allowed only if its `country` is in `[region] countries` and one of these holds:
+- `in_area`: the place of work is `[location] place` or at most `[location] radius_km` km from it (judge the
+  distance from the place names; a town you cannot place counts as outside);
+- `full_remote`: the posting clearly allows working fully remote from Germany. Hybrid work with office days at a
+  place outside the area is not remote; "home office possible", "mobiles Arbeiten" or a remote share below 100 %
+  are not enough.
+
+Otherwise exclude it with `reason = "location"`. Every job in `top` and `reserve` carries `location_fit`: `kind`
+(`in_area` / `full_remote`) and `evidence`, a **verbatim** quote from the job's `location` (for `in_area`) or
+`description` (for `full_remote`, the sentence that allows full remote). `select-ranking` excludes a job whose
+quote is not in its `location` or `description` or whose country is not in `[region] countries`.
+
 ## Scoring (every job that is not excluded)
 
 Exclude student jobs, internships, Werkstudent positions and apprenticeships with `reason = "profile_mismatch"`
 (quote the title as evidence); do not score them.
 
-Score with this rubric (sum 0–100); use the whole range, equal scores are rare:
-- **Core tasks and methods, 0–60.** Match the main duties and must-have methods to concrete profile evidence
+Score with this rubric (sum 0–100); use the whole range, equal scores are rare. Location gives no points: the
+location rule already admits only allowed jobs.
+- **Core tasks and methods, 0–65.** Match the main duties and must-have methods to concrete profile evidence
   (methods, projects, domains in `data/profile.md`). Generic words like "AI", "physics", "scientist" or
   "simulation" are not enough: name what is built, predicted or simulated, and with which methods.
-- **Seniority and required experience, 0–25.** Senior/lead roles that require years of industry experience score
+- **Seniority and required experience, 0–30.** Senior/lead roles that require years of industry experience score
   low; research years are research experience, not industry experience.
-- **Location/remote fit, 0–10.** The preferred location in `data/profile.md` first, otherwise the region countries.
 - **Application history, 0–5.** Similar duties in roles the owner applied to before (`applied.json`).
 
 Calibrate: 85–100 strong direct match; 70–84 credible match with manageable gaps; 60–69 plausible stretch with

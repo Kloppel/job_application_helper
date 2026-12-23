@@ -48,6 +48,8 @@ class ApplicationSettings(_vocabulary.BaseModel):
     max_merged_mb: float
     min_words: int
     max_pages: int
+    cv_skills_section: str
+    tex_bin: pathlib.Path
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -97,6 +99,14 @@ class RegionConfig(_vocabulary.BaseModel):
             if country in group_countries:
                 return group_name
         raise ValueError(f"country is in no region group: {country=}")
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+class LocationConfig(_vocabulary.BaseModel):
+    """Docu"""
+
+    place: str
+    radius_km: int = pydantic.Field(ge=0)
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -192,6 +202,7 @@ class SearchConfig(_vocabulary.BaseModel):
     """Docu"""
 
     region: RegionConfig
+    location: LocationConfig
     arbeitsagentur: ArbeitsagenturConfig
     linkedin_alerts: LinkedinAlertsConfig
     enrich: EnrichConfig

@@ -36,9 +36,16 @@ def configure_logger(*, level: str = "INFO") -> None:
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+def compute_now() -> datetime.datetime:
+    """Docu"""
+    out: datetime.datetime = datetime.datetime.now().astimezone()
+    return out
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 def compute_today() -> datetime.date:
     """Docu"""
-    out: datetime.date = datetime.datetime.now().astimezone().date()
+    out: datetime.date = compute_now().date()
     return out
 
 

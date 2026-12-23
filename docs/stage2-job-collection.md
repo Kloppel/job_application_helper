@@ -15,9 +15,17 @@ is enriched in the browser. Tool interfaces: `docs/tools.md`.
 
 - Search: `GET https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs` with header
   `X-API-Key: jobboerse-jobsuche` (the public key of the Arbeitsagentur web app,
-  https://github.com/bundesAPI/jobsuche-api), one search per `[arbeitsagentur] queries` term, `veroeffentlichtseit=N`
-  (days), `angebotsart=1` (jobs), `page`/`size` up to `max_pages` × `page_size` results; result list `ergebnisliste`,
-  total `maxErgebnisse`. `/pc/v4/jobs` is switched off (403). Retries via `urllib3.Retry`.
+  https://github.com/bundesAPI/jobsuche-api), `veroeffentlichtseit=N` (days), `angebotsart=1` (jobs), `page`/`size`
+  up to `max_pages` × `page_size` results; result list `ergebnisliste`, total `maxErgebnisse`. `/pc/v4/jobs` is
+  switched off (403). Retries via `urllib3.Retry`.
+- Three searches per `[arbeitsagentur] queries` term: around `[location]` (`wo = place`, `umkreis = radius_km`);
+  nationwide, of which only postings with `homeofficemoeglich: true` are kept; and nationwide for `<term> remote`,
+  all kept (remote postings without the flag: "AI Engineer remote" gave 28, 16 of them unflagged, 2026-12-23).
+  The ranking agent decides whether a posting outside the radius is full remote. Deduplicated by `referenznummer`. Checked live on
+  2026-12-23: `wo=Berlin&umkreis=50` gives only Berlin postings (6 of 58 "Data Scientist", 7 days);
+  `arbeitszeit=ho` (documented as Heim-/Telearbeit) gives 0 postings for every query, `ho` is gone from the
+  `arbeitszeit` facet; the `homeoffice` parameter exists but rejects every value tried (`true`, `1`, `ja`,
+  `nv_true`, …: 400 "Wert ungültig"). Hence the `homeofficemoeglich` flag of the search result (8 of 58).
 - Description: `GET …/pc/v4/jobdetails/<base64(referenznummer)>`, field `stellenangebotsBeschreibung`, at most
   N × `max_details_per_run` requests, `request_delay_s` apart (`[arbeitsagentur]`). A job without a description is
   kept with `unresolved_reason`. The API cuts descriptions at 10,000 characters; such a description ends in ` […]`.
@@ -44,7 +52,8 @@ is enriched in the browser. Tool interfaces: `docs/tools.md`.
   else `default_country` (LinkedIn leaves the owner's own country out: "Berlin").
 - Below "Neue Jobs aus Ihren anderen Benachrichtigungen" the email lists jobs of the owner's other alerts under HTML
   headings with the truncated alert name: that heading is their `alert_name`, and without a country in the location
-  their `country` stays `null` (their alert is unknown).
+  their `country` stays `null` (their alert is unknown), unless the alert name names it. A job without a country
+  fails the location rule of Stage 3, so every alert's location names the country (`docs/setup-linkedin-alerts.md`).
 - `posted_at` = the email's receive date.
 - Tested against real German alert emails (`tests/fixtures/linkedin_alert_*.txt`); the English variant is synthetic.
 
@@ -54,7 +63,8 @@ is enriched in the browser. Tool interfaces: `docs/tools.md`.
   gender tags like `(m/w/d)`). The entry with a description wins, then the one with a known country; on a tie the
   earlier one stays (also against an entry already in `raw_jobs.json`).
 - Drops `[filters] exclude_companies` (normalised substring match), postings older than N + 1 days, and jobs with a
-  known country outside `[region] countries` (`outside_region` in the summary; unknown country is kept).
+  known country outside `[region] countries` (`outside_region` in the summary; unknown country is kept, but fails
+  the location rule of Stage 3).
 - `seen_before`: the job (by `job_id` or normalised key) is in an earlier day's `raw_jobs.json`.
 - Re-running keeps every job already in `raw_jobs.json`, including enrichment (description, `listed_at`,
   `is_closed`, …), unless a new duplicate wins by the rule above; new jobs are added.

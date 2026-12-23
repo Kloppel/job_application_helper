@@ -21,7 +21,8 @@ directory `R` are at the end of this prompt.
    `company-enrich`, `scripts/rank.sh`, `scripts/write_application.sh`) run in the background:
    `scripts/bg.sh start <name> R/bg <command…>`, then `scripts/bg.sh wait <name> R/bg` (repeat while it exits 3).
 7. A failed check: retry the stage **once**. If it fails again, stop, write `report.json` and end. Never continue
-   with bad data. Exception: `excel` still runs when `letters`/`folders` failed (the ranking is valid; the list
+   with bad data. Exceptions: `gmail` and `status_mails` never stop the run (see stages 0a and 0); `excel` still runs when
+   `letters`/`folders` failed (the ranking is valid; the list
    shows which jobs have no folder). Record every check you ran (tool result plus your own judgement) in the stage's `checks` as
    `{check, is_ok, evidence}` (evidence = the tool output or quote that shows the result), and the stage's `attempts`
    (1, or 2 after the retry). A failed check in a stage you still pass (judged harmless) is shown as a warning.
@@ -31,6 +32,30 @@ directory `R` are at the end of this prompt.
 ## Stages
 
 Use `--date D` on every tool, `--days N` where the tool takes it.
+
+### 0a. Gmail login (stage `gmail`)
+The very first step. `uv run gmail-check`. Record its result as the check named exactly `gmail_token_fresh`
+(`is_ok: true` only for status `ok`; evidence = its `status`) and copy `detail` into the stage's `details`. The
+notification and the verification log read the Gmail state from this check by its name.
+- Exit 0, `ok` → passed. Exit 0, `expires_soon` → passed, with `gmail_token_fresh` failed (`is_ok: false`: the owner
+  must run `gmail-auth` within a day).
+- Exit 2 (`needs_owner`: token expired, revoked or missing) → stage `needs_owner`, no retry. Skip stage 0 (stage
+  `status_mails` = `skipped`, `status_mails` = `null`) and `collect-alerts` in stage 2 (Arbeitsagentur only; 0
+  LinkedIn jobs is then no failure). The run goes on; `overall_status` follows the other stages (a Gmail
+  `needs_owner` alone keeps it `passed`); the notification and the verification log name the Gmail problem.
+- Exit 1 → retry once; if it fails again, stage `failed` and go on as for exit 2.
+
+### 0. Status mails (stage `status_mails`)
+Runs after `gmail`, before the login: it needs only the existing Suggestion List and Gmail, and it never stops the run.
+1. `uv run collect-status-mails --date D --days N`.
+2. `scripts/match_mails.sh D`: a read-only mail agent assigns each mail to at most one suggestion with a verbatim
+   quote (`read-mail-agent` checks its answer), then `apply-status-mails` sets the status of certain matches while it
+   is `suggested` and writes the others into `mail_hint`.
+Never read, quote or log the mails yourself (personal data). A failed step (collect, the agent, a quote not in the
+mail, apply) is retried once. If it fails again, record it as a failed check, pass the stage (the failed check shows
+as a warning), set `status_mails` to `null` and go on with the login: the state is not advanced, so the same mails
+are read again next run. On success copy `statuses_set` and `hints_added` of the `apply-status-mails` result into
+the report field `status_mails` (`{"statuses_set": X, "hints_added": Y}`; `null` until then).
 
 ### 1. Login (stage `login`)
 `uv run linkedin-session --run-dir R`. Exit 0 → continue. Exit 2 → the owner must log in or solve a check: stop
@@ -45,7 +70,8 @@ Use `--date D` on every tool, `--days N` where the tool takes it.
    fit `data/profile.md`, judging only title, company and location: at most `[enrich] max_jobs` of
    `config/search.toml`, or `max_jobs_multi_day` when N > 1. Skip `seen_before` jobs, companies in
    `[filters] exclude_companies`, jobs at companies/roles in `data/applied.json`, domains the profile is not
-   interested in. Write one `job_id` per line to `R/enrich_ids.txt`.
+   interested in, and jobs whose location is clearly outside `[location]` (place + `radius_km`) and does not say
+   remote (a "Remote" location may be full remote: keep it). Write one `job_id` per line to `R/enrich_ids.txt`.
 4. `scripts/bg.sh start enrich R/bg uv run linkedin-enrich --date D --days N --ids-file R/enrich_ids.txt --run-dir R`, wait.
    Never shorten its pauses. Stop on a CAPTCHA/checkpoint (rule 5).
 5. **Employer postings.** For every preselected job and every Arbeitsagentur job that still has no description,
@@ -72,8 +98,10 @@ Use `--date D` on every tool, `--days N` where the tool takes it.
 1. `scripts/bg.sh start rank R/bg scripts/rank.sh D --days N`, wait.
 2. `scripts/bg.sh start check R/bg uv run linkedin-enrich --date D --check --run-dir R`, wait.
 3. `uv run select-ranking --date D --drop-unavailable` (prints the `verify-ranking` result).
-4. Check: 10–16 entries following the selection rule (top 10, ≥ 2 R&D, one per region group, or a warning why
-   not); no closed or stale posting; every `job_id` in `raw_jobs.json`; none in `applied.json`; language rule;
+4. Check: 10–13 entries following the selection rule (top 10, ≥ 2 R&D, one per region group, or a warning why
+   not); no closed or stale posting; location rule (every selected and reserve job has a `location_fit` whose
+   quote is in its location or description; `in_area` places really lie within `[location] radius_km` of
+   `[location] place`, `full_remote` quotes really allow full remote); every `job_id` in `raw_jobs.json`; none in `applied.json`; language rule;
    letter language `de`/`en`; scores and reasoning present, and the reasoning refers to real facts of
    `data/profile.md` (read the reasoning of every selected job and compare). If the ranking is wrong, rerun
    `scripts/rank.sh` once.
@@ -81,11 +109,13 @@ Use `--date D` on every tool, `--days N` where the tool takes it.
 ### 4. Letters and folders (stages `letters` and `folders`)
 For each selected rank in `data/jobs/D/ranking.json`, one after the other:
 `scripts/bg.sh start write_<rank> R/bg scripts/write_application.sh D <rank> R`, wait. Its run files are
-`R/writer_<rank>.*` (`.json` = the writer result, `.check_<round>.json`, `.finish.json`, `.log`).
+`R/writer_<rank>.*` (`.json` = the writer result, `.humanizer_<round>.log`, `.check_<round>.json`, `.finish.json`,
+`.log`).
 - Exit 0: check the folder yourself (stage `letters`): company, position and address match `job_posting.json`, and
   the address matches the source named in `recipient_source` of `R/writer_<rank>.json`; no leftover text from
-  `LaTeX_sample/main.tex` or other companies; every claim in the letter traces back to `data/profile.md`, and the
-  writer's `gaps` are not claimed as skills; language matches; 1–2 pages; spelling and grammar. Stage `folders`:
+  `LaTeX_sample/main.tex` or other companies; every claim in the letter traces back to `data/profile.md` (the
+  humanizer pass after the writer must not have added one), and the writer's `gaps` are not claimed as skills;
+  language matches; exactly 1 page; spelling and grammar. Stage `folders`:
   the folder name is right, every file listed in `requirements.md` and in `documents` is there, the merged PDF
   exists and respects size limits. List per job what the owner must still provide (`missing_documents`). A letter
   that fails your check: run `write_application.sh` once more.
@@ -109,7 +139,8 @@ hyperlinks resolve.
 ## Finish
 
 Write the final `R/report.json` (schema below): `overall_status` (`passed`, `failed`, or `needs_owner` when the
-owner must act, e.g. a LinkedIn login or checkpoint), and every stage with `status` (`passed`, `failed`,
-`needs_owner`, `skipped`), `attempts`, `checks`, `details`, `artifacts`. End with a short summary: number scraped,
-the ranked list, warnings, failures. `scripts/orchestrate.sh` turns `report.json` into the `verification.log`
-block, which adds the job counts per source and the ranked jobs with their application folders.
+owner must act, e.g. a LinkedIn login or checkpoint), `status_mails` (stage 0), and every stage with `status`
+(`passed`, `failed`, `needs_owner`, `skipped`), `attempts`, `checks`, `details`, `artifacts`. End with a short
+summary: number scraped, the ranked list, warnings, failures. `scripts/orchestrate.sh` turns `report.json` into the
+`verification.log` block, which adds the status-mail counts, the job counts per source and the ranked jobs with
+their application folders.
